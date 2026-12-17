@@ -29,6 +29,8 @@ const configSchema = z.object({
   users: z.array(userSchema).min(1).max(1000),
   oidc: z.object({
     issuer: z.string().url(), clientId: z.string().min(1), clientSecretEnv: z.string().min(1).optional(), redirectUri: z.string().url(),
+    /** Send a browser with no session straight to the issuer instead of showing the sign-in form. */
+    autoRedirect: z.boolean().optional(),
     /** Create an account the first time an OIDC user signs in. Needs the rbac license feature. */
     jit: z.object({ role: z.enum(["editor", "viewer"]) }).strict().optional(),
     /** Group name in the groups claim to role name, in order of preference. Needs the rbac license feature. */
@@ -65,6 +67,11 @@ export interface TeamRoleChange { userId: string; old: string; new: string; sour
 export { TeamAuthError };
 const fileRow = (user: { id: string; name: string; role: string; passwordHash?: string | undefined; oidcSub?: string | undefined }): TeamUserRow => ({ id: user.id, name: user.name, role: user.role, roleSource: "admin", scopeJson: null, active: true, deleted: false, userName: null, externalId: null, email: null, oidcIssuer: null, passwordHash: user.passwordHash ?? null, oidcSub: user.oidcSub ?? null, source: "file", createdAt: "", updatedAt: "" });
 function opaque(): string { return randomBytes(32).toString("base64url"); }
+/** A same-origin return path from sign-in, or undefined. Never an absolute URL or a scheme-relative one. */
+export function safeReturnPath(value: string | null | undefined): string | undefined {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) return undefined;
+  return value;
+}
 export function parseCookies(header: string | undefined): Record<string, string> {
   const cookies: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const part of (header ?? "").split(";")) {
@@ -102,7 +109,7 @@ export class TeamAuth {
   private roles: Map<string, RoleDefinition>;
   private readonly sessions = new Map<string, { userId: string; expires: number; role?: string }>();
   private readonly saml?: TeamSaml;
-  private readonly pending = new Map<string, { nonce: string; verifier: string; browser: string; expires: number }>();
+  private readonly pending = new Map<string, { nonce: string; verifier: string; browser: string; expires: number; next?: string }>();
   private readonly attempts = new Map<string, { count: number; expires: number }>();
   private discovery?: Discovery;
   private keys?: ReturnType<typeof createRemoteJWKSet>;
@@ -359,7 +366,7 @@ export class TeamAuth {
   }
   resolveSession(req: Pick<IncomingMessage, "headers">): TeamIdentity | null { return this.resolveSessionId(getSessionId(req)); }
   status(req: Pick<IncomingMessage, "headers">) {
-    return { enabled: this.enabled, ...(this.config ? { workspace: this.config.workspace } : {}), user: this.resolveSession(req), sso: !!this.config?.oidc, ...(this.saml ? { saml: true } : {}) };
+    return { enabled: this.enabled, ...(this.config ? { workspace: this.config.workspace } : {}), user: this.resolveSession(req), sso: !!this.config?.oidc, ...(this.config?.oidc ? { autoRedirect: !!this.config.oidc.autoRedirect } : {}), ...(this.saml ? { saml: true } : {}) };
   }
   private issueSession(userId: string, role?: string) {
     for (const [id, session] of this.sessions) if (session.expires <= this.now()) this.sessions.delete(id);
@@ -401,12 +408,13 @@ export class TeamAuth {
     for (const endpoint of [data.authorization_endpoint, data.token_endpoint, data.jwks_uri]) this.requireProviderURL(endpoint);
     this.discovery = data; this.keys = createRemoteJWKSet(new URL(data.jwks_uri)); return data;
   }
-  async beginSSO(): Promise<{ url: string; setCookie: string }> {
+  async beginSSO(next?: string): Promise<{ url: string; setCookie: string }> {
     const discovery = await this.getDiscovery(); const oidc = this.config!.oidc!;
     for (const [id, pending] of this.pending) if (pending.expires <= this.now()) this.pending.delete(id);
     if (this.pending.size >= 1000) throw new TeamAuthError("Too many pending sign-ins", 429);
     const state = opaque(), nonce = opaque(), verifier = opaque(), browser = opaque();
-    this.pending.set(state, { nonce, verifier, browser, expires: this.now() + SSO_MS });
+    const returnTo = safeReturnPath(next);
+    this.pending.set(state, { nonce, verifier, browser, expires: this.now() + SSO_MS, ...(returnTo ? { next: returnTo } : {}) });
     const url = new URL(discovery.authorization_endpoint);
     for (const [key, value] of Object.entries({ response_type: "code", scope: "openid profile", client_id: oidc.clientId, redirect_uri: oidc.redirectUri, state, nonce, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" })) url.searchParams.set(key, value);
     return { url: url.href, setCookie: this.cookie(SSO_COOKIE, browser, SSO_MS / 1000) };
@@ -479,7 +487,7 @@ export class TeamAuth {
     }
     if (!user) throw new TeamAuthError("This SSO account is not a workspace member", 403);
     const session = this.issueSession(user.id);
-    return { ...session, provisioned, ...(roleChange ? { roleChange } : {}), setCookies: [session.setCookie, this.cookie(SSO_COOKIE, "", 0)], redirect: "/" };
+    return { ...session, provisioned, ...(roleChange ? { roleChange } : {}), setCookies: [session.setCookie, this.cookie(SSO_COOKIE, "", 0)], redirect: pending.next ?? "/" };
   }
   // SAML sign-in (enterprise license). The checks live in team-saml.ts and the enterprise package.
   private requireSaml(): TeamSaml { if (!this.saml) throw new TeamAuthError("SAML sign-in is not configured", 404); return this.saml; }

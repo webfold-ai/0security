@@ -324,6 +324,14 @@ export class ServerModeGuard {
   sendLoginPage(req: IncomingMessage, res: ServerResponse, ctx: ServerRequestContext, team: TeamAuth): void {
     const teamMode = team.enabled;
     const status = teamMode ? team.status({ headers: {} }) : undefined;
+    // A deployment that wants no intermediate form (an owner-facing console behind one issuer) goes straight
+    // to the provider; the requested page travels in `next` and comes back after the callback.
+    if (teamMode && status?.sso && status.autoRedirect && (req.method === "GET" || req.method === "HEAD")) {
+      const target = `/api/team/auth/sso?next=${encodeURIComponent(req.url ?? "/")}`;
+      res.writeHead(302, { Location: target, "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
     const html = loginPageHtml({ teamMode, sso: Boolean(status?.sso), saml: "saml" in (status ?? {}) });
     const headers: Record<string, string> = { ...htmlSecurityHeaders(html), "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" };
     if (ctx.https) headers["Strict-Transport-Security"] = "max-age=31536000";

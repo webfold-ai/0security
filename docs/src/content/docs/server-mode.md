@@ -225,6 +225,8 @@ Add an `oidc` object and give each member the provider's verified `oidcSub`. Nam
 
 Register the exact callback URL with your provider; omit `clientSecretEnv` for a public client. Sessions last eight hours.
 
+Set `autoRedirect: true` in the `oidc` object to send a browser with no session straight to the issuer instead of showing the sign-in form. The page it asked for (path and query) is kept in the one-use `state` and returned to after the callback. Without it the page shows the password form and a single sign-on button.
+
 ### SAML sign-in
 
 Needs an enterprise license with `saml`. Give each member the `samlNameId` the provider sends; it must match exactly, and names, emails and groups never create a member.

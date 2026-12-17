@@ -186,6 +186,28 @@ describe("server mode sign-in", () => {
     expect(String(state.headers["content-security-policy"])).toContain("script-src 'self' 'sha256-");
     expect(state.headers["cache-control"]).toBe("no-store");
   });
+
+  const ssoTeam = (autoRedirect: boolean) => new TeamAuth({ origin: "http://localhost:48123", config: {
+    workspace: { id: "team", name: "Team" },
+    users: [{ id: "alex", name: "Alex", role: "viewer", oidcSub: "verified-sub" }],
+    oidc: { issuer: "https://auth.example", clientId: "client", redirectUri: "http://localhost:48123/api/team/auth/callback", autoRedirect },
+  } });
+
+  it("goes straight to the issuer, keeping the requested page, when OIDC auto-redirect is on", () => {
+    const { res, state } = fakeRes();
+    guard().sendLoginPage(fakeReq({ url: "/findings/abc?tab=evidence" }), res, ctx, ssoTeam(true));
+    expect(state.status).toBe(302);
+    expect(state.headers.location).toBe("/api/team/auth/sso?next=%2Ffindings%2Fabc%3Ftab%3Devidence");
+    expect(state.headers["cache-control"]).toBe("no-store");
+    expect(state.body).toBe("");
+  });
+
+  it("keeps the sign-in form when OIDC auto-redirect is off", () => {
+    const { res, state } = fakeRes();
+    guard().sendLoginPage(fakeReq({ url: "/findings/abc" }), res, ctx, ssoTeam(false));
+    expect(state.status).toBe(200);
+    expect(state.body).toContain("Sign in with single sign-on");
+  });
 });
 
 describe("access secret", () => {

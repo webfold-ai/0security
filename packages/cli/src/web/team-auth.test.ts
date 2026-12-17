@@ -68,12 +68,12 @@ async function provider() {
   await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve)); issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return { issuer, setNonce(value: string) { nonce = value; }, setIssuer(value: string) { tokenIssuer = value; }, setAudience(value: string) { audience = value; }, setSubject(value: string) { subject = value; }, verifier() { return lastVerifier; } };
 }
-async function ssoFixture() {
+async function ssoFixture(next?: string) {
   const mock = await provider();
   const cfg = config(); cfg.users[0]!.oidcSub = "verified-sub";
   cfg.oidc = { issuer: mock.issuer, clientId: "client", redirectUri: `${origin}/api/team/auth/callback` };
   const auth = new TeamAuth({ origin, config: cfg });
-  const start = await auth.beginSSO(); const url = new URL(start.url); mock.setNonce(url.searchParams.get("nonce")!);
+  const start = await auth.beginSSO(next); const url = new URL(start.url); mock.setNonce(url.searchParams.get("nonce")!);
   return { auth, mock, start, url, params: new URLSearchParams({ state: url.searchParams.get("state")!, code: "one-time-code" }), req: request(cookieHeader(start.setCookie)) };
 }
 describe("OIDC authorization code sign-in", () => {
@@ -83,7 +83,23 @@ describe("OIDC authorization code sign-in", () => {
     const result = await auth.callback(params, req);
     expect(mock.verifier()).toMatch(/^[\w-]{43}$/);
     expect(result.user.role).toBe("viewer"); expect(result.setCookies).toHaveLength(2);
+    expect(result.redirect).toBe("/");
     await expect(auth.callback(params, req)).rejects.toThrow("Invalid or expired");
+  });
+  it("returns the browser to the page it asked for", async () => {
+    const { auth, params, req } = await ssoFixture("/findings/abc?tab=evidence");
+    expect((await auth.callback(params, req)).redirect).toBe("/findings/abc?tab=evidence");
+  });
+  it.each(["https://evil.example/", "//evil.example/", "/\\\\evil.example", "/ok\r\nLocation: https://evil.example/"]) ("refuses to return to %s", async next => {
+    const { auth, params, req } = await ssoFixture(next);
+    expect((await auth.callback(params, req)).redirect).toBe("/");
+  });
+  it("reports whether the sign-in page should redirect by itself", async () => {
+    const { auth } = await ssoFixture();
+    expect(auth.status(request())).toMatchObject({ sso: true, autoRedirect: false });
+    const cfg = config(); cfg.users[0]!.oidcSub = "verified-sub";
+    cfg.oidc = { issuer: "https://auth.example", clientId: "client", redirectUri: `${origin}/api/team/auth/callback`, autoRedirect: true };
+    expect(new TeamAuth({ origin, config: cfg }).status(request())).toMatchObject({ sso: true, autoRedirect: true });
   });
   it("requires the state to belong to the initiating browser", async () => {
     const { auth, params } = await ssoFixture();
