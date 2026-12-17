@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CodexAuthController, webAuthStatus } from "./codex-auth-controller.js";
+import { startCodexDeviceAuth } from "../state/codex-device-auth.js";
 
 describe("CodexAuthController", () => {
   it("keeps OAuth tokens daemon-side while publishing lifecycle status", () => {
@@ -42,6 +43,8 @@ describe("CodexAuthController", () => {
     const controller = new CodexAuthController({
       env: { ZERO_CODEX_AUTH_JSON_PATH: "/no-such-0-web-auth-file" },
       probe: () => false,
+      // This case is about the subprocess flow; the default is the in-process flow.
+      start: startCodexDeviceAuth,
     });
     expect(controller.status()).toMatchObject({ phase: "unavailable", available: false });
     expect(controller.start()).toMatchObject({ phase: "unavailable", available: false });
