@@ -57,7 +57,7 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
     return { status: 200, data: { user: login.user }, headers: { "Set-Cookie": login.setCookie } };
   }
   if (path === "auth/sso" && method === "GET") {
-    const sso = await auth.beginSSO();
+    const sso = await auth.beginSSO(url.searchParams.get("next") ?? undefined);
     return { status: 302, redirect: sso.url, headers: { "Set-Cookie": sso.setCookie } };
   }
   if (path === "auth/callback" && method === "GET") {

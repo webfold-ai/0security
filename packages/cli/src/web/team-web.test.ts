@@ -145,6 +145,12 @@ describe("team sign-in and sign-out audit", () => {
     await route("auth/logout", "POST");
     expect(events()).toHaveLength(0);
   });
+  it("forwards the requested page to the issuer", async () => {
+    const begin = vi.spyOn(auth, "beginSSO").mockResolvedValueOnce({ url: "https://auth.example/oauth2/auth", setCookie: "zero_team_sso=x" });
+    const reply = await route("auth/sso?next=%2Ffindings%2Fabc%3Ftab%3Devidence");
+    expect(begin).toHaveBeenCalledWith("/findings/abc?tab=evidence");
+    expect(reply).toMatchObject({ status: 302, redirect: "https://auth.example/oauth2/auth" });
+  });
   it("records an SSO sign-in as the member and a rejected SSO callback as denied", async () => {
     const user = auth.lookupUser("viewer")!;
     const spy = vi.spyOn(auth, "callback").mockResolvedValueOnce({ user, redirect: "/", setCookies: [] } as never);

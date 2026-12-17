@@ -1,6 +1,6 @@
 import { queryKeys } from "@/queries";
 import { ConnectionLost } from "./connection-lost";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { localControlFetch } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import { errorText } from "@/lib/api-error";
 import { STORAGE_KEYS, storage } from "@/lib/storage";
 
 type TeamUser = { workspaceId: string; userId: string; displayName: string; role: "owner" | "editor" | "viewer"; roleName?: string; permissions?: string[]; scope?: string[] | null };
-type TeamStatus = { enabled: boolean; workspace?: { id: string; name: string }; user?: TeamUser | null; sso: boolean };
+type TeamStatus = { enabled: boolean; workspace?: { id: string; name: string }; user?: TeamUser | null; sso: boolean; autoRedirect?: boolean };
 const TeamAccessContext = createContext<TeamStatus>({ enabled: false, sso: false });
 export const useTeamAccess = () => useContext(TeamAccessContext);
 
@@ -51,11 +51,18 @@ export function TeamAccess({ children }: { children: ReactNode }) {
     } catch (cause) { setError(errorText(cause, "Sign-in failed.")); }
     finally { setBusy(false); }
   };
+  const value = status.data;
+  // A deployment that sign-in-only through one issuer never shows this form: it goes to the provider with the
+  // current page, which the callback returns to. The server does the same for a first request.
+  useEffect(() => {
+    if (!value?.enabled || value.user || !value.sso || !value.autoRedirect) return;
+    window.location.assign(`/api/team/auth/sso?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  }, [value]);
   if (status.isPending) return <ShellFrame />;
   if (status.error && !status.data) return <ConnectionLost backendId="local" onReachable={() => void status.refetch()} />;
-  const value = status.data!;
-  if (value.enabled && !value.user) return <main className="grid min-h-dvh place-items-center bg-background p-6 text-foreground"><div className="w-full max-w-sm space-y-6"><BrandMark /><h1 className="text-xl font-medium">Sign in to {value.workspace?.name ?? "your workspace"}</h1><form className="space-y-4" onSubmit={event => { event.preventDefault(); void login(); }}><label className="block space-y-2 text-sm"><span>Account</span><Input autoComplete="username" required value={userId} onChange={event => setUserId(event.target.value)} disabled={busy} /></label><label className="block space-y-2 text-sm"><span>Password</span><Input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} disabled={busy} /></label>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}<Button type="submit" disabled={busy || !userId || !password} className="w-full">{busy ? "Signing in…" : "Sign in"}</Button></form>{value.sso && <Button variant="outline" className="w-full" onClick={() => { window.location.assign("/api/team/auth/sso"); }}>Continue with SSO</Button>}</div></main>;
-  return <TeamAccessContext key={value.user ? `${value.user.workspaceId}:${value.user.userId}` : "local"} value={value}>{children}</TeamAccessContext>;
+  const shown = status.data!;
+  if (shown.enabled && !shown.user) return <main className="grid min-h-dvh place-items-center bg-background p-6 text-foreground"><div className="w-full max-w-sm space-y-6"><BrandMark /><h1 className="text-xl font-medium">Sign in to {shown.workspace?.name ?? "your workspace"}</h1><form className="space-y-4" onSubmit={event => { event.preventDefault(); void login(); }}><label className="block space-y-2 text-sm"><span>Account</span><Input autoComplete="username" required value={userId} onChange={event => setUserId(event.target.value)} disabled={busy} /></label><label className="block space-y-2 text-sm"><span>Password</span><Input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} disabled={busy} /></label>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}<Button type="submit" disabled={busy || !userId || !password} className="w-full">{busy ? "Signing in…" : "Sign in"}</Button></form>{shown.sso && <Button variant="outline" className="w-full" onClick={() => { window.location.assign(`/api/team/auth/sso?next=${encodeURIComponent(window.location.pathname + window.location.search)}`); }}>Continue with SSO</Button>}</div></main>;
+  return <TeamAccessContext key={shown.user ? `${shown.user.workspaceId}:${shown.user.userId}` : "local"} value={shown}>{children}</TeamAccessContext>;
 }
 
 export function TeamAccount({ rail = false, collapsed = false }: { rail?: boolean; collapsed?: boolean }) {
