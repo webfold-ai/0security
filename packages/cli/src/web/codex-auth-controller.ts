@@ -1,11 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { maybeLoadCodexAuth } from "../codex-auth.js";
 import {
-  startCodexDeviceAuth,
   type CodexDeviceAuthSession,
   type CodexDeviceAuthUpdate,
   type StartCodexDeviceAuthOptions,
 } from "../state/codex-device-auth.js";
+import { startCodexOAuthDeviceAuth } from "../state/codex-oauth.js";
 import type { DesktopCodexAuthStatus } from "@0/engine/shared";
 
 interface CodexAuthControllerOptions {
@@ -54,13 +53,13 @@ export class CodexAuthController {
   #session: CodexDeviceAuthSession | null = null;
 
   constructor(options: CodexAuthControllerOptions = {}) {
-    this.#start = options.start ?? startCodexDeviceAuth;
+    this.#start = options.start ?? startCodexOAuthDeviceAuth;
     this.#env = { ...(options.env ?? process.env) };
     this.#homeDir = options.homeDir;
-    this.#probe = options.probe ?? ((env) => {
-      const result = spawnSync("codex", ["--version"], { env, stdio: "ignore", timeout: 5_000 });
-      return !result.error && result.status === 0;
-    });
+    // The in-process device flow needs no external program, so sign-in is
+    // available by default; a caller that still runs the Codex subprocess
+    // injects the executable probe with its own `start`.
+    this.#probe = options.probe ?? (() => true);
   }
 
   status(): WebAuthStatus {
