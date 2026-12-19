@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REDACTION_MARKER, REDACTION_WINDOW, redactText, redactTextBounded, redactValue } from "./index.js";
+import { REDACTION_MARKER, redactText, redactTextBounded, redactValue } from "./index.js";
 
 /** Clearly synthetic values: a label plus a deterministic tail, never a real credential. */
 const SYNTHETIC = {
@@ -60,13 +60,25 @@ describe("the output-redaction core (conduit/redact wasm)", () => {
     const start = Date.now();
     const out = redactTextBounded("a-".repeat(40_000));
     expect(Date.now() - start).toBeLessThan(2000);
-    expect(typeof out).toBe("string");
+    // The guard redacts the whole pathological run; it never skips it.
+    expect(out).toBe(REDACTION_MARKER);
   });
 
-  it("redacts a token that straddles a window boundary", () => {
-    const text = `${"x".repeat(REDACTION_WINDOW - 10)} ${SYNTHETIC.github} ${"y".repeat(100)}`;
-    const out = redactTextBounded(text);
-    expect(out).not.toContain(SYNTHETIC.github);
+  it("redacts a provider token longer than 2,000 chars without keeping a tail", () => {
+    const longStripe = `${["sk", "live"].join("_")}_SYNTHETIC${"A".repeat(2100)}`;
+    expect(longStripe.length).toBeGreaterThan(2000);
+    const out = redactTextBounded(`before ${longStripe} after`);
+    expect(out).not.toContain(longStripe);
+    expect(out).not.toContain("SYNTHETICAAAA");
+    expect(out).toContain(REDACTION_MARKER);
+  });
+
+  it("redacts a multi-line PEM key longer than 2,000 chars", () => {
+    const line = `SYNTHETIC${"A".repeat(55)}`;
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\n${Array.from({ length: 35 }, () => line).join("\n")}\n-----END RSA PRIVATE KEY-----`;
+    expect(pem.length).toBeGreaterThan(2000);
+    const out = redactTextBounded(pem);
+    expect(out).not.toContain("SYNTHETIC");
     expect(out).toContain(REDACTION_MARKER);
   });
 });

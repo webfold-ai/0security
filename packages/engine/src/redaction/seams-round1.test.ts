@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -117,5 +117,40 @@ describe("inline binary artifacts", () => {
     expect(artifact.kind).toBe("inline");
     expect(artifact.encoding).toBe("base64");
     expect(Buffer.from(artifact.content, "base64")).toEqual(Buffer.from(bytes));
+  });
+});
+
+describe("round 2: long secrets at the stored seam", () => {
+  it("stores a >2,000-char synthetic PEM key with 0 hits", () => {
+    const root = mkdtempSync(join(tmpdir(), "0-redact-long-pem-"));
+    roots.push(root);
+    const writer = createJournalWriter({ runId: "run", rootDir: root });
+    const line = `SYNTHETIC${"A".repeat(55)}`;
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\n${Array.from({ length: 35 }, () => line).join("\n")}\n-----END RSA PRIVATE KEY-----`;
+    expect(pem.length).toBeGreaterThan(2000);
+    writer.append({
+      kind: "dispatch",
+      targetAgent: "scanner",
+      objective: "long pem",
+      artifacts: [{ name: "key.pem", mediaType: "text/plain", content: pem, forceSidecar: true }],
+    });
+    const files = readdirSync(writer.paths.artifactsDir);
+    expect(files).toHaveLength(1);
+    const stored = readFileSync(join(writer.paths.artifactsDir, files[0]!), "utf8");
+    expect(stored).not.toContain("SYNTHETIC");
+    expect(stored).toContain(REDACTION_MARKER);
+  });
+
+  it("stores a >2,000-char synthetic sk_live_ value with 0 hits", () => {
+    const root = mkdtempSync(join(tmpdir(), "0-redact-long-token-"));
+    roots.push(root);
+    const writer = createJournalWriter({ runId: "run", rootDir: root });
+    const longStripe = `${["sk", "live"].join("_")}_SYNTHETIC${"A".repeat(2100)}`;
+    expect(longStripe.length).toBeGreaterThan(2000);
+    writer.append({ kind: "dispatch", targetAgent: "scanner", objective: `token ${longStripe}` });
+    const stored = readFileSync(writer.paths.journalPath, "utf8");
+    expect(stored).not.toContain(longStripe);
+    expect(stored).not.toContain("SYNTHETICAAAA");
+    expect(stored).toContain(REDACTION_MARKER);
   });
 });

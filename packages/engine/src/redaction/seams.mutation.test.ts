@@ -17,8 +17,7 @@ vi.mock("./index.js", () => ({
   redactText: (text: string) => text,
   redactTextBounded: (text: string) => text,
   redactValue: <T>(value: T) => value,
-  REDACTION_WINDOW: 2048,
-  REDACTION_OVERLAP: 1024,
+  REDACTION_MAX_RUN: 4096,
   redactOrWithhold: (text: string) => text,
 }));
 
