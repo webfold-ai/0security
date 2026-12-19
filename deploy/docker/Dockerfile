@@ -108,7 +108,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # scan quality. Cheap to add (a few MB) and the agent has been
 # expecting it since the audit subcommand shipped.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl wget gnupg jq git gh unzip xz-utils \
+        ca-certificates curl wget gnupg jq git unzip xz-utils \
         ripgrep \
         skopeo \
         python3 python3-requests python3-bs4 \
@@ -199,6 +199,28 @@ COPY --from=foxguard-builder /out/foxguard /usr/local/bin/foxguard
 
 # Create the non-root runtime user and a writable work directory.
 # ubuntu:26.04 ships a default ubuntu user (uid 1000).
+# GitHub CLI from the official release, not Ubuntu's apt package: the console
+# needs `gh auth status --json hosts` (gh >= 2.67), and apt on this base can lag
+# far behind. The release tarball is checked against the vendor's own checksums
+# file, and TARGETARCH keeps the multi-platform build honest.
+ARG GH_VERSION=2.108.0
+RUN set -eux; \
+    arch="${TARGETARCH:-amd64}"; \
+    case "$arch" in \
+        amd64|arm64) ;; \
+        *) echo "GitHub CLI: no release asset for TARGETARCH=${arch}" >&2; exit 1 ;; \
+    esac; \
+    asset="gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
+    base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"; \
+    work=/gh-install; mkdir -p "$work"; \
+    curl -fsSL -o "$work/gh.tar.gz" "${base}/${asset}"; \
+    curl -fsSL -o "$work/gh_checksums.txt" "${base}/gh_${GH_VERSION}_checksums.txt"; \
+    (cd "$work" && grep " ${asset}$" gh_checksums.txt | sha256sum -c -); \
+    tar -xzf "$work/gh.tar.gz" -C "$work"; \
+    install -m 0755 "$work/gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh; \
+    rm -rf "$work"; \
+    gh --version
+
 RUN install -d -o ubuntu -g ubuntu /work
 USER ubuntu
 WORKDIR /work

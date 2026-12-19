@@ -1,17 +1,44 @@
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { accessSync, constants, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
 import { ConsoleGatewayError } from "./console-gateway.js";
 import { audit } from "./audit.js";
 import {
-  GITHUB_SCOPE_REFRESH_HINT, GITHUB_SIGN_IN_SCOPES, classifyLoginFailure, missingScopes, parseAuthStatus, parseDeviceCode, parseTokenExpiry, scrubbedGhEnv,
-  type GithubTokenSource,
+  GITHUB_SCOPE_REFRESH_HINT, GITHUB_SIGN_IN_SCOPES, classifyLoginFailure, missingScopes, parseAuthStatus, parseAuthStatusText, parseDeviceCode, parseGhVersion, parseTokenExpiry,
+  resolveGhConfigDir, resolveGithubTokenSlot, scrubbedGhEnv, supportsAuthStatusJson,
+  type GithubAuthStatus, type GithubTokenSource,
 } from "./github-gh-output.js";
 
 const execute = promisify(execFile);
 export const GITHUB_SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 const EXPIRY_CACHE_MS = 5 * 60_000;
+
+interface GhRun { code: number | null; stdout: string; stderr: string }
+
+/** Runs gh without throwing: a logged-out `auth status` exits non-zero and is still useful output. */
+function runGh(args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<GhRun> {
+  return new Promise(resolve => {
+    let settled = false;
+    let timer: NodeJS.Timeout | null = null;
+    const done = (result: GhRun): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    const child = spawn("gh", args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+    timer.unref();
+    child.stdout?.on("data", (chunk: Buffer) => { stdout = `${stdout}${chunk.toString("utf8")}`.slice(-1_000_000); });
+    child.stderr?.on("data", (chunk: Buffer) => { stderr = `${stderr}${chunk.toString("utf8")}`.slice(-64_000); });
+    child.once("error", () => { done({ code: null, stdout, stderr }); });
+    child.once("exit", code => { done({ code, stdout, stderr }); });
+  });
+}
 
 export type GithubPhase = "idle" | "running" | "connected" | "failed" | "cancelled" | "timeout" | "unavailable";
 export type GithubAuthMode = "login" | "refresh";
@@ -41,14 +68,16 @@ export function parseAuthMode(input: unknown): GithubAuthMode {
 export interface GitHubAuthOptions { timeoutMs?: number; computer?: string }
 
 /**
- * All GitHub access goes through the GitHub CLI's own login. This class never reads, stores or returns a
- * token: `gh` resolves its credential itself for every API call, repository listing, pull request and catalog fetch.
+ * All GitHub access goes through the GitHub CLI's own login. The only token this class touches is a
+ * caretaker-managed slot file: it is read at use time, handed straight to a gh child process, and never
+ * stored, logged or returned. Every other credential is resolved by `gh` itself.
  */
 export class GitHubPublicationAuth {
   #child: ChildProcess | null = null;
   #timer: NodeJS.Timeout | null = null;
   #state: DeviceAuth = { phase: "idle", message: "" };
   #expiry: { account: string; at: number; value: string | null } | null = null;
+  readonly #warned = new Set<string>();
   readonly #timeoutMs: number;
   readonly #computer: string;
   constructor(options: GitHubAuthOptions = {}) { this.#timeoutMs = options.timeoutMs ?? GITHUB_SIGN_IN_TIMEOUT_MS; this.#computer = options.computer ?? hostname(); }
@@ -57,32 +86,79 @@ export class GitHubPublicationAuth {
     return { available: true, connected: false, account: null, scopes: [], missingScopes: [], refreshCommand: null, source: null, expiresAt: null, computer: this.#computer, ...partial };
   }
 
-  async status(): Promise<GithubAccount> {
-    try {
-      await execute("gh", ["--version"], { timeout: 5_000, maxBuffer: 64_000 });
-    } catch {
-      return this.#empty({ available: false, deviceAuth: { phase: "unavailable", message: "GitHub CLI is not installed on this computer." } });
-    }
-    try {
-      const result = await execute("gh", ["auth", "status", "--hostname", "github.com", "--json", "hosts"], { timeout: 10_000, maxBuffer: 64_000 });
-      const parsed = parseAuthStatus(result.stdout);
-      const missing = parsed.connected ? missingScopes(parsed.scopes) : [];
-      const expiresAt = parsed.connected && parsed.account ? await this.#expiryFor(parsed.account) : null;
-      return this.#empty({
-        connected: parsed.connected, account: parsed.account, scopes: parsed.scopes, missingScopes: missing, refreshCommand: missing.length ? GITHUB_SCOPE_REFRESH_HINT : null, source: parsed.source, expiresAt,
-        deviceAuth: parsed.connected && this.#state.phase !== "running" ? { phase: "connected", message: "" } : { ...this.#state },
-      });
-    } catch {
-      return this.#empty({ deviceAuth: { ...this.#state } });
-    }
+  #warnOnce(key: string, message: string): void {
+    if (this.#warned.has(key)) return;
+    this.#warned.add(key);
+    console.warn(message);
   }
 
-  async #expiryFor(account: string): Promise<string | null> {
+  /** Reads the token slot now, never caching its value. Returns null when absent, unreadable or malformed. */
+  #tokenSlot(): string | null {
+    const slot = resolveGithubTokenSlot(process.env, path => {
+      try { accessSync(path, constants.R_OK); return true; } catch { return false; }
+    });
+    if (!slot) return null;
+    let content: string;
+    try { content = readFileSync(slot.path, "utf8"); }
+    catch { this.#warnOnce(`unreadable:${slot.path}`, `[github-auth] token slot ${slot.path} is not readable; falling back to the GitHub CLI login.`); return null; }
+    const token = content.trim();
+    if (!token || /\s/.test(token)) { this.#warnOnce(`malformed:${slot.path}`, `[github-auth] token slot ${slot.path} is empty or malformed; falling back to the GitHub CLI login.`); return null; }
+    return token;
+  }
+
+  /** Child environment with an explicit gh config directory, and optionally the token slot at use time. */
+  #ghEnv(withTokenSlot: boolean): { env: NodeJS.ProcessEnv; tokenSlot: boolean } {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    const config = resolveGhConfigDir(process.env);
+    if (config.dir) env["GH_CONFIG_DIR"] = config.dir;
+    let tokenSlot = false;
+    if (withTokenSlot) {
+      const token = this.#tokenSlot();
+      if (token) { env["GH_TOKEN"] = token; tokenSlot = true; }
+    }
+    return { env, tokenSlot };
+  }
+
+  async #probeText(env: NodeJS.ProcessEnv): Promise<GithubAuthStatus> {
+    const result = await runGh(["auth", "status", "--hostname", "github.com"], env, 10_000);
+    const output = `${result.stdout}\n${result.stderr}`;
+    const parsed = parseAuthStatusText(output);
+    // gh prints nothing when it cannot even start; that is a command failure, not "no host configured".
+    return !parsed.connected && result.code !== 0 && parsed.reason === "no-host" && !output.trim() ? { ...parsed, reason: "command" } : parsed;
+  }
+
+  async status(): Promise<GithubAccount> {
+    const versionRun = await runGh(["--version"], process.env, 5_000);
+    if (versionRun.code !== 0) return this.#empty({ available: false, deviceAuth: { phase: "unavailable", message: "GitHub CLI is not installed on this computer." } });
+    const version = parseGhVersion(versionRun.stdout);
+    const { env, tokenSlot } = this.#ghEnv(true);
+    let parsed: GithubAuthStatus;
+    if (supportsAuthStatusJson(version)) {
+      const result = await runGh(["auth", "status", "--hostname", "github.com", "--json", "hosts"], env, 10_000);
+      parsed = parseAuthStatus(result.stdout);
+      if (!parsed.connected && parsed.reason === "malformed" && /unknown (?:flag|option)/i.test(result.stderr)) parsed = await this.#probeText(env);
+      else if (!parsed.connected && result.code !== 0 && parsed.reason === "no-host" && !result.stdout.trim()) parsed = { ...parsed, reason: "command" };
+    } else {
+      parsed = await this.#probeText(env);
+    }
+    if (parsed.reason === "malformed" || parsed.reason === "no-host" || parsed.reason === "command") {
+      this.#warnOnce(`status:${parsed.reason}`, `[github-auth] gh auth status could not be read (${parsed.reason}); reporting not connected.`);
+    }
+    const missing = parsed.connected ? missingScopes(parsed.scopes) : [];
+    const expiresAt = parsed.connected && parsed.account ? await this.#expiryFor(parsed.account, env) : null;
+    return this.#empty({
+      connected: parsed.connected, account: parsed.account, scopes: parsed.scopes, missingScopes: missing, refreshCommand: missing.length ? GITHUB_SCOPE_REFRESH_HINT : null,
+      source: tokenSlot && parsed.connected ? "environment" : parsed.source, expiresAt,
+      deviceAuth: parsed.connected && this.#state.phase !== "running" ? { phase: "connected", message: "" } : { ...this.#state },
+    });
+  }
+
+  async #expiryFor(account: string, env: NodeJS.ProcessEnv): Promise<string | null> {
     const cached = this.#expiry;
     if (cached && cached.account === account && Date.now() - cached.at < EXPIRY_CACHE_MS) return cached.value;
     let value: string | null = null;
     try {
-      const { stdout } = await execute("gh", ["api", "--include", "--hostname", "github.com", "user"], { timeout: 10_000, maxBuffer: 1_000_000 });
+      const { stdout } = await execute("gh", ["api", "--include", "--hostname", "github.com", "user"], { timeout: 10_000, maxBuffer: 1_000_000, env });
       value = parseTokenExpiry(stdout.slice(0, stdout.indexOf("\n\n") >= 0 ? stdout.indexOf("\n\n") : undefined));
     } catch { /* Expiry is informational. */ }
     this.#expiry = { account, at: Date.now(), value };
@@ -95,7 +171,7 @@ export class GitHubPublicationAuth {
     if (!value || typeof value !== "object" || !("token" in value) || typeof value.token !== "string" || !value.token.trim() || value.token.length > 16_000 || /\s/.test(value.token.trim())) throw new ConsoleGatewayError("Enter a GitHub token.", 400);
     const token = value.token.trim();
     const { promise, resolve, reject } = Promise.withResolvers<void>();
-    const child = spawn("gh", ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"], { env: scrubbedGhEnv(process.env), stdio: ["pipe", "ignore", "pipe"] });
+    const child = spawn("gh", ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"], { env: scrubbedGhEnv(this.#ghEnv(false).env), stdio: ["pipe", "ignore", "pipe"] });
     this.#child = child;
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => { stderr = `${stderr}${chunk.toString("utf8")}`.slice(-4_000); });
@@ -123,7 +199,7 @@ export class GitHubPublicationAuth {
     const args = mode === "refresh"
       ? ["auth", "refresh", "--hostname", "github.com", "--scopes", "repo"]
       : ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--scopes", GITHUB_SIGN_IN_SCOPES];
-    const child = spawn("gh", args, { env: scrubbedGhEnv(process.env), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("gh", args, { env: scrubbedGhEnv(this.#ghEnv(false).env), stdio: ["pipe", "pipe", "pipe"] });
     this.#child = child;
     let output = "";
     const receive = (chunk: Buffer) => {
