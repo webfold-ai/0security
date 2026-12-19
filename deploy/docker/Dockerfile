@@ -213,10 +213,10 @@ RUN set -eux; \
     asset="gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
     base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"; \
     work=/gh-install; mkdir -p "$work"; \
-    curl -fsSL -o "$work/gh.tar.gz" "${base}/${asset}"; \
+    curl -fsSL -o "$work/$asset" "${base}/${asset}"; \
     curl -fsSL -o "$work/gh_checksums.txt" "${base}/gh_${GH_VERSION}_checksums.txt"; \
     (cd "$work" && grep " ${asset}$" gh_checksums.txt | sha256sum -c -); \
-    tar -xzf "$work/gh.tar.gz" -C "$work"; \
+    tar -xzf "$work/$asset" -C "$work"; \
     install -m 0755 "$work/gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh; \
     rm -rf "$work"; \
     gh --version
