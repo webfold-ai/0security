@@ -7,14 +7,21 @@ import { GitHubPublicationAuth, parseAuthMode } from "./github-auth.js";
 /** A fake `gh` that keeps its state under $HOME/.fakegh and records every call, including whether `auth token` was ever used. */
 const FAKE_GH = `#!/bin/sh
 D="$HOME/.fakegh"; mkdir -p "$D"
+V=$(cat "$D/version" 2>/dev/null || echo 2.108.0)
 echo "$*" >> "$D/calls"
 case "$1 $2" in
-  "--version "*) echo "gh version 2.0.0"; exit 0;;
+  "--version "*) echo "gh version $V"; exit 0;;
   "auth status")
+    echo "config=\${GH_CONFIG_DIR:-}" >> "$D/status-env"
+    echo "token-set=$([ -n "\${GH_TOKEN:-}" ] && echo yes || echo no)" >> "$D/status-env"
     if [ -f "$D/user" ]; then
       SC=$(cat "$D/scopes" 2>/dev/null)
+      if [ "$V" = "2.46.0" ]; then
+        printf 'github.com\\n  ✓ Logged in to github.com account %s (keyring)\\n  - Active account: true\\n  - Token scopes: %s\\n' "$(cat "$D/user")" "$SC"; exit 0
+      fi
       printf '{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"%s","tokenSource":"keyring","scopes":"%s"}]}}' "$(cat "$D/user")" "$SC"; exit 0
     fi
+    if [ "$V" = "2.46.0" ]; then echo "You are not logged into any GitHub hosts. To log in, run: gh auth login"; exit 1; fi
     echo '{"hosts":{}}'; exit 1;;
   "auth token") echo called >> "$D/token-called"; echo SECRET-TOKEN; exit 0;;
   "auth login")
@@ -36,9 +43,10 @@ exit 2
 
 let root = "";
 let state = "";
-const saved = { PATH: process.env["PATH"], HOME: process.env["HOME"], GH_TOKEN: process.env["GH_TOKEN"] };
+const saved = { PATH: process.env["PATH"], HOME: process.env["HOME"], GH_TOKEN: process.env["GH_TOKEN"], GH_CONFIG_DIR: process.env["GH_CONFIG_DIR"], GH_TOKEN_FILE: process.env["GH_TOKEN_FILE"], XDG_CONFIG_HOME: process.env["XDG_CONFIG_HOME"] };
 const setState = (name: string, value = "") => { mkdirSync(state, { recursive: true }); writeFileSync(join(state, name), value ? `${value}\n` : ""); };
 const calls = () => existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8") : "";
+const statusEnv = () => existsSync(join(state, "status-env")) ? readFileSync(join(state, "status-env"), "utf8") : "";
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
   for (let i = 0; i < 100; i += 1) { const value = await read(); if (done(value)) return value; await new Promise(resolve => setTimeout(resolve, 50)); }
   throw new Error("timed out waiting");
@@ -54,10 +62,16 @@ beforeEach(() => {
   process.env["PATH"] = `${join(root, "bin")}:${saved.PATH}`;
   process.env["HOME"] = join(root, "home");
   process.env["GH_TOKEN"] = "ambient-secret";
+  delete process.env["GH_CONFIG_DIR"];
+  delete process.env["XDG_CONFIG_HOME"];
+  // An explicit missing path keeps the tests off the deployed slot on a build box.
+  process.env["GH_TOKEN_FILE"] = join(root, "missing-token-slot");
 });
 afterEach(() => {
   process.env["PATH"] = saved.PATH; process.env["HOME"] = saved.HOME;
-  if (saved.GH_TOKEN === undefined) delete process.env["GH_TOKEN"]; else process.env["GH_TOKEN"] = saved.GH_TOKEN;
+  for (const key of ["GH_TOKEN", "GH_CONFIG_DIR", "GH_TOKEN_FILE", "XDG_CONFIG_HOME"] as const) {
+    if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
   const logout = existsSync(join(state, "logout-called"));
   rmSync(root, { recursive: true, force: true });
   expect(logout, "gh auth logout must never be run").toBe(false);
@@ -77,6 +91,47 @@ describe("GitHubPublicationAuth with a fake gh", () => {
     setState("user", "octocat"); setState("scopes", "gist");
     const account = await new GitHubPublicationAuth().status();
     expect(account).toMatchObject({ connected: true, missingScopes: ["repo"], refreshCommand: "gh auth refresh -s repo" });
+  });
+
+  it("uses the JSON probe on a current gh and the classic text probe on 2.46", async () => {
+    setState("user", "octocat"); setState("scopes", "repo, read:org");
+    expect(await new GitHubPublicationAuth().status()).toMatchObject({ connected: true, account: "octocat", source: "cli" });
+    expect(calls()).toContain("auth status --hostname github.com --json hosts");
+    rmSync(join(state, "calls"));
+    setState("version", "2.46.0");
+    expect(await new GitHubPublicationAuth().status()).toMatchObject({ connected: true, account: "octocat", scopes: ["repo", "read:org"], source: "cli" });
+    expect(calls()).toContain("auth status --hostname github.com");
+    expect(calls()).not.toContain("--json hosts");
+  });
+
+  it("passes the resolved config directory to gh instead of trusting the inherited one", async () => {
+    setState("user", "octocat");
+    await new GitHubPublicationAuth().status();
+    expect(statusEnv()).toContain(`config=${join(process.env["HOME"]!, ".config", "gh")}`);
+    process.env["GH_CONFIG_DIR"] = join(root, "explicit-gh");
+    await new GitHubPublicationAuth().status();
+    expect(statusEnv()).toContain(`config=${join(root, "explicit-gh")}`);
+  });
+
+  it("uses the managed token slot at use time and never returns it", async () => {
+    setState("user", "octocat"); setState("scopes", "repo");
+    delete process.env["GH_TOKEN"];
+    const slot = join(root, "github-token");
+    writeFileSync(slot, "slot-test-token\n");
+    process.env["GH_TOKEN_FILE"] = slot;
+    const account = await new GitHubPublicationAuth().status();
+    expect(account).toMatchObject({ connected: true, account: "octocat", source: "environment" });
+    expect(JSON.stringify(account)).not.toContain("slot-test-token");
+    expect(statusEnv()).toContain("token-set=yes");
+  });
+
+  it("falls back to the CLI login when the slot is absent or unreadable", async () => {
+    setState("user", "octocat"); setState("scopes", "repo");
+    delete process.env["GH_TOKEN"];
+    expect(await new GitHubPublicationAuth().status()).toMatchObject({ connected: true, source: "cli" });
+    expect(statusEnv()).toContain("token-set=no");
+    process.env["GH_TOKEN_FILE"] = root; // a directory: present but not readable as a token file
+    expect(await new GitHubPublicationAuth().status()).toMatchObject({ connected: true, source: "cli" });
   });
 
   it("reports gh as unavailable when it is not installed", async () => {
