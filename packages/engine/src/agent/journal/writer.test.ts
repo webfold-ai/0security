@@ -668,8 +668,10 @@ describe("atomicAppendJsonLine (O_APPEND fast path) — #415", () => {
       writer.append({
         kind: "observation",
         source: "big-line",
-        // 6 KiB summary forces the JSONL line past Linux PIPE_BUF (4096).
-        summary: "x".repeat(6 * 1024),
+        // 6 KiB of ordinary words forces the JSONL line past Linux PIPE_BUF
+        // (4096) and survives redaction (a single pathological run would be
+        // collapsed to the marker by the bounded core guard instead).
+        summary: "word ".repeat(1200),
       });
     } finally {
       (process as { emitWarning: typeof process.emitWarning }).emitWarning = originalEmit;

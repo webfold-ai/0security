@@ -11,6 +11,7 @@ import { newCorrelationId, buildToolCallLogEntry, type ToolCallLogEntry } from "
 import { shouldHarvestLoot, toolFailureText } from "./helpers.js";
 import type { createFindingIngest } from "./finding-ingest.js";
 import type { NativeAgentLoopOptions, NativeAgentState } from "./types.js";
+import { redactText, redactValue } from "../../redaction/index.js";
 
 type TurnTelemetry = Parameters<NonNullable<NativeAgentLoopOptions["onTurn"]>>[4];
 
@@ -107,63 +108,15 @@ export function createTurnTools(host: TurnToolsHost) {
         // shadow journal, the bus event, and the operator's TUI card all carry
         // the real failure detail instead of an empty/`unknown` placeholder.
         if (!toolResult.success) toolResult.error = toolFailureText(block.name, toolResult);
-        toolResults.push(toolResult);
-        onToolUpdate?.(state.turnCount, toolCalls, toolResults, textContent, turnTelemetry);
-        actionLog.push(
-          buildToolCallLogEntry({
-            call,
-            correlationId,
-            startedAt: toolStartedAt,
-            endedAt: toolEndedAt,
-            result: { success: toolResult.success, error: toolResult.error },
-          }),
-        );
 
-        // Shadow journal: record the tool result (#494). Large outputs are
-        // sidecarred by the writer; here we only attach the raw output and let
-        // the writer's threshold logic decide. Errors are recorded too.
-        shadowJournal.append({
-          kind: "tool_result",
-          tool: block.name,
-          ok: toolResult.success,
-          ...(toolResult.success ? { output: toolResult.output } : { error: toolResult.error }),
-          turn: state.turnCount,
-          callId: block.id,
-        });
-
-        // Bus event: tool_call_completed.
-        eventBus.emit("tool_call_completed", {
-          tool: block.name,
-          turn: state.turnCount,
-          duration_ms: toolEndedAt - toolStartedAt,
-          status: toolResult.success ? "ok" : "error",
-          // `toolResult.error` is normalized non-empty on failure above; this
-          // `??` is now purely defensive and stays honest, never "unknown".
-          ...(toolResult.success ? {} : { error: toolResult.error ?? `${block.name} failed without an error message` }),
-          ts: toolEndedAt,
-        });
-
-        // Bus event: finding_ingested — fires whenever the agent successfully
-        // saves a finding so downstream sinks (cloud relay, dashboard) see the
-        // finding at creation time rather than waiting for the final report.
-        // `input.confidence` is the hybrid value the `finding` tool
-        // stamped back onto the call args (LLM self-report clamped UP to a
-        // PoC-status floor — see agent/finding-confidence.ts), not the raw
-        // LLM-reported number.
-        await publishSavedFinding(call, toolResult);
-
-        // Preserve tool output exactly as returned when serializing model context.
-        const resultContent = toolResult.success
-          ? JSON.stringify(toolResult.output)
-          : `Error: ${toolResult.error}`;
         // 0#567 — harvest reusable footholds from evidence-bearing tool
-        // results into the loot ledger. Done on the raw output and only for tools whose
-        // output reflects target data — never our own trusted bookkeeping
-        // results (finding). Best-effort:
-        // a harvest failure must never abort the agent loop.
+        // results into the loot ledger. This runs on the RAW output, before
+        // redaction: the ledger is a local credential store, not an egress
+        // seam, and a redacted value would be useless to it. Best-effort: a
+        // harvest failure must never abort the agent loop.
         if (loot && toolResult.success && shouldHarvestLoot(block.name)) {
           try {
-            const harvested = loot.harvest(resultContent, block.name, state.turnCount);
+            const harvested = loot.harvest(JSON.stringify(toolResult.output), block.name, state.turnCount);
             // 0#771 — if any newly-harvested value matches a credential a
             // PRIOR scan recovered from a DIFFERENT source target, that's a
             // cross-target reuse → emit a `credential_shared` journal entry. No-op
@@ -179,6 +132,61 @@ export function createTurnTools(host: TurnToolsHost) {
             /* harvesting is best-effort */
           }
         }
+
+        // The output seam: every string below leaves this process (model
+        // context, shadow journal, action log, event bus, finding ingest), so
+        // it is redacted once here. A redaction failure propagates and aborts
+        // the turn; there is no fallback to the raw value.
+        const safeOutput = redactValue(toolResult.output);
+        const safeError = toolResult.error === undefined ? undefined : redactText(toolResult.error);
+        const safeResult: ToolResult = { ...toolResult, output: safeOutput, error: safeError };
+
+        toolResults.push(safeResult);
+        onToolUpdate?.(state.turnCount, toolCalls, toolResults, textContent, turnTelemetry);
+        actionLog.push(
+          buildToolCallLogEntry({
+            call,
+            correlationId,
+            startedAt: toolStartedAt,
+            endedAt: toolEndedAt,
+            result: { success: toolResult.success, error: safeError },
+          }),
+        );
+
+        // Shadow journal: record the tool result (#494). Large outputs are
+        // sidecarred by the writer; here we only attach the redacted output and
+        // let the writer's threshold logic decide. The writer redacts again as
+        // the last line of defence. Errors are recorded too.
+        shadowJournal.append({
+          kind: "tool_result",
+          tool: block.name,
+          ok: toolResult.success,
+          ...(toolResult.success ? { output: safeOutput } : { error: safeError }),
+          turn: state.turnCount,
+          callId: block.id,
+        });
+
+        // Bus event: tool_call_completed.
+        eventBus.emit("tool_call_completed", {
+          tool: block.name,
+          turn: state.turnCount,
+          duration_ms: toolEndedAt - toolStartedAt,
+          status: toolResult.success ? "ok" : "error",
+          // `safeError` is normalized non-empty on failure above; this `??` is
+          // now purely defensive and stays honest, never "unknown".
+          ...(toolResult.success ? {} : { error: safeError ?? `${block.name} failed without an error message` }),
+          ts: toolEndedAt,
+        });
+
+        // Bus event: finding_ingested — fires whenever the agent successfully
+        // saves a finding so downstream sinks (cloud relay, dashboard) see the
+        // finding at creation time rather than waiting for the final report.
+        await publishSavedFinding(call, safeResult);
+
+        // The model sees the redacted form, never the raw tool output.
+        const resultContent = toolResult.success
+          ? JSON.stringify(safeOutput)
+          : `Error: ${safeError}`;
         toolResultBlocks.push({
           type: "tool_result",
           tool_use_id: block.id,

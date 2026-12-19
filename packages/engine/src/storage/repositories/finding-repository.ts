@@ -14,6 +14,7 @@ import { parseStoredRootCause } from "../../shared/root-cause.js";
 import type { RootCause } from "../../shared/index.js";
 import { effectiveTriageStatus } from "../../shared/triage-expiry.js";
 import { Repository } from "./base.js";
+import { redactValue } from "../../redaction/index.js";
 
 /** What goes with a triage decision beyond the status and note. */
 export interface TriageDetails { expiresAt?: string; approver?: string }
@@ -103,7 +104,7 @@ export class FindingRepository extends Repository {
     };
     this.db
       .insert(schema.findings)
-      .values({
+      .values(redactValue({
         id: finding.id,
         scanId,
         templateId: finding.templateId,
@@ -139,10 +140,10 @@ export class FindingRepository extends Repository {
         tool: finding.tool ?? null,
         ...variantFields,
         timestamp: finding.timestamp,
-      })
+      }))
       .onConflictDoUpdate({
         target: schema.findings.id,
-        set: {
+        set: redactValue({
           templateId: finding.templateId,
           title: finding.title,
           description: finding.description,
@@ -176,7 +177,7 @@ export class FindingRepository extends Repository {
           tool: finding.tool ?? null,
           ...variantFields,
           timestamp: finding.timestamp,
-        },
+        }),
       })
       .run();
     this.repos.caseGraph.syncFindingGraph(scanId, fingerprint);
@@ -202,7 +203,7 @@ export class FindingRepository extends Repository {
   setFindingBusinessContext(findingId: string, context: FindingBusinessContext | undefined): void {
     const parsed = context === undefined ? undefined : parseFindingBusinessContext(context);
     if (context !== undefined && !parsed) throw new Error("Invalid operator business context");
-    this.db.update(schema.findings).set({ businessContext: parsed ? JSON.stringify(parsed) : null }).where(eq(schema.findings.id, findingId)).run();
+    this.db.update(schema.findings).set(redactValue({ businessContext: parsed ? JSON.stringify(parsed) : null })).where(eq(schema.findings.id, findingId)).run();
   }
 
   getFindingReviewFields(findingId: string): PersistedFindingReviewFields {
@@ -219,7 +220,7 @@ export class FindingRepository extends Repository {
   /** Record a verification next to the finding. Touches no other column. */
   setFindingModelVerification(findingId: string, verification: FindingModelVerification): void {
     const result = this.db.update(schema.findings)
-      .set({ modelVerification: serializeFindingModelVerification(verification) })
+      .set(redactValue({ modelVerification: serializeFindingModelVerification(verification) }))
       .where(eq(schema.findings.id, findingId)).run();
     if (result.changes === 0) throw new Error(`Finding ${findingId} not found`);
   }
@@ -235,7 +236,7 @@ export class FindingRepository extends Repository {
   setFindingLiveVerification(findingId: string, patch: FindingLiveVerification): void {
     const next = { ...this.getFindingLiveVerification(findingId), ...patch };
     const result = this.db.update(schema.findings)
-      .set({ liveVerification: serializeFindingLiveVerification(next) })
+      .set(redactValue({ liveVerification: serializeFindingLiveVerification(next) }))
       .where(eq(schema.findings.id, findingId)).run();
     if (result.changes === 0) throw new Error(`Finding ${findingId} not found`);
   }
@@ -251,7 +252,7 @@ export class FindingRepository extends Repository {
   setFindingRootCause(findingId: string, rootCause: RootCause): void {
     const usable = parseStoredRootCause(rootCause);
     if (!usable) throw new Error("Not a usable root cause.");
-    const result = this.db.update(schema.findings).set({ rootCause: JSON.stringify(usable) }).where(eq(schema.findings.id, findingId)).run();
+    const result = this.db.update(schema.findings).set(redactValue({ rootCause: JSON.stringify(usable) })).where(eq(schema.findings.id, findingId)).run();
     if (result.changes === 0) throw new Error(`Finding ${findingId} not found`);
   }
 
@@ -284,7 +285,7 @@ export class FindingRepository extends Repository {
     if (patch.result && !parseReproductionResult(patch.result)) throw new Error("Not a complete harness result; refusing to store it.");
     const current = this.getFindingReproduction(findingId);
     const merged = serializeFindingReproduction({ proof: patch.proof ?? current?.proof, result: patch.result ?? current?.result });
-    const result = this.db.update(schema.findings).set({ reproduction: merged }).where(eq(schema.findings.id, findingId)).run();
+    const result = this.db.update(schema.findings).set(redactValue({ reproduction: merged })).where(eq(schema.findings.id, findingId)).run();
     if (result.changes === 0) throw new Error(`Finding ${findingId} not found`);
   }
 
@@ -299,7 +300,7 @@ export class FindingRepository extends Repository {
   setFindingExecutedPoc(findingId: string, record: ExecutedPoc): void {
     const serialized = serializeExecutedPoc(record);
     if (!serialized) throw new Error("Not a complete executed-PoC record; refusing to store it.");
-    const result = this.db.update(schema.findings).set({ executedPoc: serialized }).where(eq(schema.findings.id, findingId)).run();
+    const result = this.db.update(schema.findings).set(redactValue({ executedPoc: serialized })).where(eq(schema.findings.id, findingId)).run();
     if (result.changes === 0) throw new Error(`Finding ${findingId} not found`);
   }
 
@@ -307,7 +308,7 @@ export class FindingRepository extends Repository {
   /** Record the declared-scope label of a finding. Touches no other column. A missing finding is ignored. */
   setFindingScope(findingId: string, label: { scope: "in-scope" | "out-of-scope"; reason: string; source: string }): void {
     this.db.update(schema.findings)
-      .set({ scope: label.scope, scopeReason: label.reason, scopeSource: label.source })
+      .set(redactValue({ scope: label.scope, scopeReason: label.reason, scopeSource: label.source }))
       .where(eq(schema.findings.id, findingId)).run();
   }
 
@@ -429,7 +430,7 @@ export class FindingRepository extends Repository {
   updateFindingImpactAssessment(findingId: string, assessment: ImpactAssessment | null): boolean {
     const parsed = assessment === null ? null : ImpactAssessmentSchema.parse(assessment);
     const result = this.db.update(schema.findings)
-      .set({ impactAssessment: parsed === null ? null : JSON.stringify(parsed) })
+      .set(redactValue({ impactAssessment: parsed === null ? null : JSON.stringify(parsed) }))
       .where(eq(schema.findings.id, findingId)).run();
     return result.changes > 0;
   }
@@ -439,7 +440,7 @@ export class FindingRepository extends Repository {
     const serialized = JSON.stringify(execution);
     this.db
       .update(schema.findings)
-      .set({ pocExecution: serialized })
+      .set(redactValue({ pocExecution: serialized }))
       .where(eq(schema.findings.id, findingId))
       .run();
   }
@@ -459,7 +460,7 @@ export class FindingRepository extends Repository {
       : triageStatus === "new" && latestFinding?.workflowStatus === "cancelled" ? "backlog" : null;
     this.db
       .update(schema.findings)
-      .set({
+      .set(redactValue({
         triageStatus,
         triageNote: triageNote ?? null,
         triageExpiresAt: triageStatus === "new" ? null : details.expiresAt ?? null,
@@ -471,7 +472,7 @@ export class FindingRepository extends Repository {
               workflowUpdatedAt: new Date().toISOString(),
             }
           : {}),
-      })
+      }))
       .where(eq(schema.findings.fingerprint, fingerprint))
       .run();
     const refreshedFinding = this.owner.getLatestFindingByFingerprint(fingerprint) ?? latestFinding;
@@ -514,7 +515,7 @@ export class FindingRepository extends Repository {
 
     this.db
       .update(schema.findings)
-      .set({
+      .set(redactValue({
         workflowStatus: normalizedWorkflowStatus,
         workflowAssignee: workflowAssignee ?? null,
         workflowUpdatedAt: new Date().toISOString(),
@@ -522,7 +523,7 @@ export class FindingRepository extends Repository {
         triagedAt: triageStatus === "new" ? null : new Date().toISOString(),
         triageExpiresAt: null,
         triageApprover: null,
-      })
+      }))
       .where(eq(schema.findings.fingerprint, fingerprint))
       .run();
     const refreshedFinding = this.owner.getLatestFindingByFingerprint(fingerprint) ?? latestFinding;
@@ -551,7 +552,7 @@ export class FindingRepository extends Repository {
   setRejectionNote(findingId: string, note: string): void {
     const row = this.owner.getFinding(findingId);
     if (!row || (row.triageStatus ?? "new") !== "new" || row.triageNote) return;
-    this.db.update(schema.findings).set({ triageNote: note }).where(eq(schema.findings.id, findingId)).run();
+    this.db.update(schema.findings).set(redactValue({ triageNote: note })).where(eq(schema.findings.id, findingId)).run();
   }
 
   updateFindingTriage(findingId: string, triageStatus: FindingTriageStatus, triageNote?: string, details: TriageDetails = {}): void {
@@ -561,7 +562,7 @@ export class FindingRepository extends Repository {
       // Legacy rows can predate fingerprints: triage just that row by id.
       this.db
         .update(schema.findings)
-        .set({ triageStatus, triageNote: triageNote ?? null, triageExpiresAt: triageStatus === "new" ? null : details.expiresAt ?? null, triageApprover: triageStatus === "new" ? null : details.approver ?? null, triagedAt: new Date().toISOString() })
+        .set(redactValue({ triageStatus, triageNote: triageNote ?? null, triageExpiresAt: triageStatus === "new" ? null : details.expiresAt ?? null, triageApprover: triageStatus === "new" ? null : details.approver ?? null, triagedAt: new Date().toISOString() }))
         .where(eq(schema.findings.id, findingId))
         .run();
       return;

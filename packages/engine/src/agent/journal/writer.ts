@@ -27,6 +27,7 @@ import {
   type JournalPaths,
 } from "./types.js";
 import { migrateJournalEntry } from "./migrate.js";
+import { redactText, redactTextBounded, redactValue } from "../../redaction/index.js";
 
 export interface JournalWriterOptions {
   runId: string;
@@ -403,7 +404,7 @@ class FileJournalWriter implements JournalWriter {
     const id = input.id ?? this.idFactory();
     const timestamp = input.timestamp ?? this.now().toISOString();
     const artifacts = input.artifacts
-      ? materializeArtifacts(this.paths, input.artifacts, this.sidecarThresholdBytes)
+      ? materializeArtifacts(this.paths, input.artifacts.map(redactArtifact), this.sidecarThresholdBytes)
       : undefined;
     // Honour a caller-supplied seq (replay/branch tooling) but never let it
     // move the counter backwards; otherwise assign the next monotonic value.
@@ -421,8 +422,15 @@ class FileJournalWriter implements JournalWriter {
       ...(artifacts && artifacts.length > 0 ? { artifacts } : {}),
     } as JournalEntry;
 
-    atomicAppendJsonLine(this.paths.journalPath, entry);
-    return entry;
+    const { artifacts: entryArtifacts, ...entryRest } = entry;
+    const safeEntry = {
+      ...redactValue(entryRest),
+      ...(entryArtifacts && entryArtifacts.length > 0
+        ? { artifacts: entryArtifacts.map(redactStoredArtifact) }
+        : {}),
+    } as JournalEntry;
+    atomicAppendJsonLine(this.paths.journalPath, safeEntry);
+    return safeEntry;
   }
 
   load(): JournalEntry[] {
@@ -470,6 +478,51 @@ function seedNextSeq(journalPath: string): number {
   }
 
   return sawSeq ? maxSeq + 1 : lines.length;
+}
+
+/** Text extensions whose bytes are safe to decode, redact and re-encode. */
+const TEXT_ARTIFACT_EXTENSIONS = new Set([
+  "txt", "md", "markdown", "json", "jsonl", "ndjson", "log", "yaml", "yml", "toml",
+  "csv", "tsv", "xml", "html", "htm", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py",
+  "rb", "go", "rs", "java", "sh", "bash", "zsh", "sql", "diff", "patch", "env", "ini",
+  "conf", "cfg",
+]);
+
+function isTextArtifact(artifact: JournalArtifactInput): boolean {
+  const mediaType = artifact.mediaType?.toLowerCase() ?? "";
+  if (mediaType.startsWith("text/") || /(json|xml|yaml|toml|csv|javascript|ecmascript)/.test(mediaType)) return true;
+  const name = artifact.name ?? "";
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 && TEXT_ARTIFACT_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+/** Redact artifact content before it is hashed and written, inline or sidecar. */
+function redactArtifact(artifact: JournalArtifactInput): JournalArtifactInput {
+  if (typeof artifact.content === "string") {
+    return { ...artifact, content: redactTextBounded(artifact.content) };
+  }
+  if (artifact.content instanceof Uint8Array && isTextArtifact(artifact)) {
+    const bytes = Buffer.from(artifact.content);
+    const text = bytes.toString("utf8");
+    // Only re-encode when the bytes really were UTF-8; binary stays untouched.
+    if (Buffer.from(text, "utf8").equals(bytes)) {
+      return { ...artifact, content: Buffer.from(redactTextBounded(text), "utf8") };
+    }
+  }
+  return artifact;
+}
+
+/**
+ * Redact the metadata of an already-materialized artifact. Its content was
+ * redacted before it was hashed and written; an inline binary artifact is
+ * base64 and redacting that string would corrupt it, so content is untouched.
+ */
+function redactStoredArtifact(artifact: JournalArtifact): JournalArtifact {
+  return {
+    ...artifact,
+    ...(artifact.name ? { name: redactText(artifact.name) } : {}),
+    ...(artifact.mediaType ? { mediaType: redactText(artifact.mediaType) } : {}),
+  };
 }
 
 function materializeArtifacts(

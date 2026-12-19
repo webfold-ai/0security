@@ -1,4 +1,5 @@
 import type { AuthConfig } from "../shared/index.js";
+import { redactTextBounded } from "../redaction/index.js";
 
 const REDACTED_AUTH_VALUE = "<REDACTED-AUTH>";
 
@@ -48,7 +49,11 @@ export function redactAuthValues(value: string, secrets: Iterable<string>): stri
     const encoded = encodeURIComponent(secret);
     if (encoded !== secret) redacted = redacted.replaceAll(encoded, REDACTED_AUTH_VALUE);
   }
-  return redacted;
+  // The configured literals above are only half the seam: the shared core also
+  // catches credential shapes the operator never declared (vendor tokens, URL
+  // userinfo, Bearer headers, DSNs, terredactal's detector). One function, and
+  // this module now calls it instead of carrying its own shape list.
+  return redactTextBounded(redacted);
 }
 
 /**

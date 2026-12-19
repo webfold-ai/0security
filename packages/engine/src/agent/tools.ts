@@ -26,6 +26,7 @@ import { hookInputForTool } from "./command-hook.js";
 import { classifyToolRisk } from "./destructive-classifier.js";
 import { buildAuthHeaders } from "./prompts.js";
 import { formatTruncated } from "./output-truncation.js";
+import { redactValue } from "../redaction/index.js";
 import type { osecDB } from "../storage/index.js";
 import { features as featureFlags } from "../config/features.js";
 import { sanitizedEnv } from "../shared/sanitized-env.js";
@@ -487,9 +488,11 @@ export class ToolExecutor {
         stage: "attack",
         eventType: "tool_artifact",
         payload: {
-          tool: toolName,
-          ...(this._correlationId ? { correlationId: this._correlationId } : {}),
-          ...data,
+          ...redactValue({
+            tool: toolName,
+            ...(this._correlationId ? { correlationId: this._correlationId } : {}),
+            ...data,
+          }),
         },
         timestamp: Date.now(),
       });
