@@ -27,7 +27,7 @@ import {
   type JournalPaths,
 } from "./types.js";
 import { migrateJournalEntry } from "./migrate.js";
-import { redactText, redactValue } from "../../redaction/index.js";
+import { redactText, redactTextBounded, redactValue } from "../../redaction/index.js";
 
 export interface JournalWriterOptions {
   runId: string;
@@ -422,7 +422,13 @@ class FileJournalWriter implements JournalWriter {
       ...(artifacts && artifacts.length > 0 ? { artifacts } : {}),
     } as JournalEntry;
 
-    const safeEntry = redactValue(entry);
+    const { artifacts: entryArtifacts, ...entryRest } = entry;
+    const safeEntry = {
+      ...redactValue(entryRest),
+      ...(entryArtifacts && entryArtifacts.length > 0
+        ? { artifacts: entryArtifacts.map(redactStoredArtifact) }
+        : {}),
+    } as JournalEntry;
     atomicAppendJsonLine(this.paths.journalPath, safeEntry);
     return safeEntry;
   }
@@ -493,17 +499,30 @@ function isTextArtifact(artifact: JournalArtifactInput): boolean {
 /** Redact artifact content before it is hashed and written, inline or sidecar. */
 function redactArtifact(artifact: JournalArtifactInput): JournalArtifactInput {
   if (typeof artifact.content === "string") {
-    return { ...artifact, content: redactText(artifact.content) };
+    return { ...artifact, content: redactTextBounded(artifact.content) };
   }
   if (artifact.content instanceof Uint8Array && isTextArtifact(artifact)) {
     const bytes = Buffer.from(artifact.content);
     const text = bytes.toString("utf8");
     // Only re-encode when the bytes really were UTF-8; binary stays untouched.
     if (Buffer.from(text, "utf8").equals(bytes)) {
-      return { ...artifact, content: Buffer.from(redactText(text), "utf8") };
+      return { ...artifact, content: Buffer.from(redactTextBounded(text), "utf8") };
     }
   }
   return artifact;
+}
+
+/**
+ * Redact the metadata of an already-materialized artifact. Its content was
+ * redacted before it was hashed and written; an inline binary artifact is
+ * base64 and redacting that string would corrupt it, so content is untouched.
+ */
+function redactStoredArtifact(artifact: JournalArtifact): JournalArtifact {
+  return {
+    ...artifact,
+    ...(artifact.name ? { name: redactText(artifact.name) } : {}),
+    ...(artifact.mediaType ? { mediaType: redactText(artifact.mediaType) } : {}),
+  };
 }
 
 function materializeArtifacts(

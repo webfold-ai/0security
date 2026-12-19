@@ -1,5 +1,5 @@
 import type { AuthConfig } from "../shared/index.js";
-import { redactText } from "../redaction/index.js";
+import { redactTextBounded } from "../redaction/index.js";
 
 const REDACTED_AUTH_VALUE = "<REDACTED-AUTH>";
 
@@ -53,7 +53,7 @@ export function redactAuthValues(value: string, secrets: Iterable<string>): stri
   // catches credential shapes the operator never declared (vendor tokens, URL
   // userinfo, Bearer headers, DSNs, terredactal's detector). One function, and
   // this module now calls it instead of carrying its own shape list.
-  return redactText(redacted);
+  return redactTextBounded(redacted);
 }
 
 /**

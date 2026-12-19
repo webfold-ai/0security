@@ -15,17 +15,23 @@ vi.mock("./index.js", () => ({
   REDACTION_MARKER: "[REDACTED]",
   RedactionUnavailableError: class extends Error {},
   redactText: (text: string) => text,
+  redactTextBounded: (text: string) => text,
   redactValue: <T>(value: T) => value,
+  REDACTION_WINDOW: 2048,
+  REDACTION_OVERLAP: 1024,
   redactOrWithhold: (text: string) => text,
 }));
 
 const { createJournalWriter } = await import("../agent/journal/writer.js");
 const { createTurnTools } = await import("../agent/native-loop/turn-tools.js");
 const { osecDB } = await import("../storage/database.js");
+const { createOperationalEventSink } = await import("../events/operational-sink.js");
+const { redactAuthValues } = await import("../agent/auth-redaction.js");
 import type { ToolExecutor } from "../agent/tools.js";
 import type { Finding } from "../shared/index.js";
 
 const SYNTHETIC = "ghp_SYNTHETICa1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6";
+const SYNTHETIC_PASSWORD = "SYNTHETIC-pa55w0rd-not-real";
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -97,5 +103,20 @@ describe("mutation control: no seam", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("leaves the operational log and the auth seam raw", () => {
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      createOperationalEventSink().emit("tool_health", {
+        tool: `https://deploy:${SYNTHETIC_PASSWORD}@example.test`,
+        category: "error",
+      });
+      const line = write.mock.calls.map((call) => String(call[0])).join("");
+      expect(line).toContain(SYNTHETIC_PASSWORD);
+    } finally {
+      write.mockRestore();
+    }
+    expect(redactAuthValues(`x ${SYNTHETIC} y`, [])).toContain(SYNTHETIC);
   });
 });

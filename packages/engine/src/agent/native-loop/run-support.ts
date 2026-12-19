@@ -8,6 +8,7 @@ import type { osecDB } from "../../storage/index.js";
 import type { Finding } from "../../shared/index.js";
 import { EXTERNAL_MEMORY_MAX_CHARS } from "./helpers.js";
 import { type NativeAgentConfig, type NativeAgentState } from "./types.js";
+import { redactValue } from "../../redaction/index.js";
 
 // ── Helpers ──
 
@@ -165,8 +166,8 @@ export function persistSession(
     scanId: config.scanId,
     agentRole: config.role,
     turnCount: state.turnCount,
-    messages: messagesToStore,
-    toolContext,
+    messages: redactValue(messagesToStore),
+    toolContext: redactValue(toolContext),
     status,
   });
 }

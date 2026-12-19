@@ -14,13 +14,14 @@ implemented in TypeScript: this directory is a binding, not a second core.
 | Binding crate | `conduit-redact-wasm` 0.1.0 (`conduit/redact/wasm`, `cdylib`) |
 | Detector dependency | `pii-core` (terredactal) at `b9ec6403f0b2a8a18a170f82af8bee12bfb35b55`, `default-features = false` |
 | Target | `wasm32-unknown-unknown`, release |
-| Artifact | `conduit-redact.wasm`, 1,095,390 bytes |
-| SHA-256 | `d4840b4c555f3cdf0acb75e97a85d9823c3c22ac261125a28cb4d18b5de39ee7` |
+| Artifact | `conduit-redact.wasm`, 1,094,502 bytes |
+| SHA-256 | `5a19f97a7ea3003993bf99342d4f9f85649fa8ed245f28376256714d953fca96` |
 
 The artifact was built from the revision above with the binding's own release
 profile (`opt-level = "s"`, `lto`, `strip`, `codegen-units = 1`) and checked with
 the binding's probe: 400 of 400 caretaker ULIDs kept, all credential controls
-redacted, no trap.
+redacted, no trap. The build remaps its host paths
+(`--remap-path-prefix`), so the artifact contains no build-host path.
 
 ## The ABI
 

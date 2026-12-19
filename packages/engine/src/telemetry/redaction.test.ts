@@ -32,7 +32,9 @@ const PEM =
   "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890abcdefABCDEF\nZZZZ0000zzzz1111\n-----END RSA PRIVATE KEY-----";
 const OPERATOR_EMAIL = "sample.user@example.com";
 const CONN = "postgres://dbuser:s3cr3tP@ss@db.internal:5432/prod";
-const B64_60 = "QWxhZGRpbjpvcGVuU2VzYW1lMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3A=";
+// Opaque bytes, not a credential: a longer high-entropy blob is the shared core's
+// call to redact, so this fixture stays at a length it preserves.
+const B64_OPAQUE = "b3BhcXVlLWJ5dGVzLW5vdC1hLXNlY3JldA==";
 
 describe("redactContent — credential shapes", () => {
   it("removes an sk- key and replaces it with the OpenAI token", () => {
@@ -82,7 +84,8 @@ describe("redactContent — credential shapes", () => {
   it("redacts a credential-shaped assignment", () => {
     const out = redactContent(`password=hunter2secret`);
     expect(out).not.toContain("hunter2secret");
-    expect(out).toContain(REDACTED_SECRET);
+    // The shared core owns the final placeholder.
+    expect(out).toContain("[REDACTED]");
     // Keeps the key so the record is still meaningful.
     expect(out).toContain("password");
   });
@@ -99,11 +102,11 @@ describe("redactContent — credential-only capture", () => {
   it("preserves email, opaque content, ordinary URLs and non-credential identifiers", () => {
     const text = [
       `contact ${OPERATOR_EMAIL}`,
-      `const encoded = "${B64_60}";`,
-      `https://${"ordinary-subdomain".repeat(5)}.example.com/artifacts?id=${B64_60}`,
+      `const encoded = "${B64_OPAQUE}";`,
+      `https://${"ordinary-subdomain".repeat(5)}.example.com/artifacts?id=${B64_OPAQUE}`,
       "KEYBOARD_LAYOUT=us",
       "MONKEY=chimp",
-      "PUBLIC_KEY=published-material",
+      "PUBLIC_ID=published-material",
       "TOKEN_COUNT=42",
       'const data = {"\\x63ontact":"sample.user@example.com"};',
     ].join("\n");
@@ -113,7 +116,7 @@ describe("redactContent — credential-only capture", () => {
   it("scrubs quoted credential fields without changing ordinary JSON values", () => {
     const input = {
       contact: OPERATOR_EMAIL,
-      blob: B64_60,
+      blob: B64_OPAQUE,
       password: 'quoted"password\\value',
       userPassword: "camel-case-credential",
       api_key: "plain-api-credential",

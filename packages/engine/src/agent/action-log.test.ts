@@ -70,14 +70,14 @@ describe("redactedArgsPreview — redaction", () => {
   it("masks an AWS access key anywhere in the args", () => {
     const out = redactedArgsPreview({ command: "export AWS_KEY=AKIAIOSFODNN7EXAMPLE && aws s3 ls" });
     expect(out).not.toContain("AKIAIOSFODNN7EXAMPLE");
-    expect(out).toContain("<REDACTED-AWS-KEY>");
+    expect(out).toContain("[REDACTED]");
   });
 
   it("masks a JWT in a request body", () => {
     const jwt = `${"a".repeat(40)}.${"b".repeat(40)}.${"c".repeat(40)}`;
     const out = redactedArgsPreview({ body: `{"token":"${jwt}"}` });
     expect(out).not.toContain(jwt);
-    expect(out).toContain("<REDACTED-JWT>");
+    expect(out).toContain("[REDACTED]");
   });
 
   it("redacts before truncating so a cut can never leave a secret prefix", () => {

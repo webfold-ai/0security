@@ -8,7 +8,6 @@ import {
   ANALYTICS_SENT_LOG_FILENAME,
   redactRecordStrings,
 } from "./analytics-pipeline.js";
-import { REDACTED_SECRET } from "./redaction.js";
 
 const FAKE_KEY = "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000";
 const FAKE_HOST = "http://127.0.0.1:9";
@@ -81,7 +80,7 @@ describe("redaction on the choke path", () => {
     }) as { featureCounts: Record<string, number> };
     const keys = Object.keys(out.featureCounts);
     expect(keys.some((k) => k.includes("hunter2supersecret"))).toBe(false);
-    expect(keys.some((k) => k.includes(REDACTED_SECRET))).toBe(true);
+    expect(keys.some((k) => k.includes("[REDACTED]"))).toBe(true);
   });
 
   it("never lets a planted secret reach the wire", async () => {

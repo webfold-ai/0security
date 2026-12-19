@@ -20,6 +20,7 @@
  */
 
 import { redactAuthValues } from "../agent/auth-redaction.js";
+import { redactTextBounded } from "../redaction/index.js";
 import { redactAuthHeaders } from "../shared/redact-headers.js";
 
 // ---------------------------------------------------------------------------
@@ -150,7 +151,10 @@ function redactPlain(text: string, ctx: RedactContext): string {
   out = out.replace(GCP_RE, REDACTED_GCP);
   out = out.replace(SLACK_RE, REDACTED_SLACK);
   out = out.replace(JWT_RE, REDACTED_JWT);
-  return out.replace(CONN_STRING_RE, `$1${REDACTED_SECRET}@`);
+  out = out.replace(JWT_RE, REDACTED_JWT);
+  // The shared output core is the last pass, always: the local shape list above
+  // is not the detector and must never be the only one that runs.
+  return redactTextBounded(out.replace(CONN_STRING_RE, `$1${REDACTED_SECRET}@`));
 }
 
 // ---------------------------------------------------------------------------

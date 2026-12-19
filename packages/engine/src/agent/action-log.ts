@@ -21,6 +21,7 @@
 
 import { randomUUID } from "node:crypto";
 import { redactSensitiveHeaders } from "../shared/redact-headers.js";
+import { redactText } from "../redaction/index.js";
 import type { ToolCall } from "./types.js";
 
 /**
@@ -123,7 +124,15 @@ export function redactedArgsPreview(args: Record<string, unknown> | undefined): 
     block = "";
   }
   if (!block) return "";
-  const redacted = redactSensitiveHeaders(block);
+  const redacted = (() => {
+    try {
+      return redactSensitiveHeaders(redactText(block));
+    } catch {
+      // Fail closed: a redaction failure drops the arguments rather than
+      // logging a partially-scrubbed value.
+      return "[REDACTION UNAVAILABLE]";
+    }
+  })();
   const capped = redacted
     .split("\n")
     .map((line) => truncate(line, ACTION_LOG_ARG_VALUE_MAX))

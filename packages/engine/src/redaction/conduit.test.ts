@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REDACTION_MARKER, redactText, redactValue } from "./index.js";
+import { REDACTION_MARKER, REDACTION_WINDOW, redactText, redactTextBounded, redactValue } from "./index.js";
 
 /** Clearly synthetic values: a label plus a deterministic tail, never a real credential. */
 const SYNTHETIC = {
@@ -54,6 +54,20 @@ describe("the output-redaction core (conduit/redact wasm)", () => {
   it("is idempotent", () => {
     const once = redactText(`a ${SYNTHETIC.github} b`);
     expect(redactText(once)).toBe(once);
+  });
+
+  it("bounds work on a pathological long token", () => {
+    const start = Date.now();
+    const out = redactTextBounded("a-".repeat(40_000));
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(typeof out).toBe("string");
+  });
+
+  it("redacts a token that straddles a window boundary", () => {
+    const text = `${"x".repeat(REDACTION_WINDOW - 10)} ${SYNTHETIC.github} ${"y".repeat(100)}`;
+    const out = redactTextBounded(text);
+    expect(out).not.toContain(SYNTHETIC.github);
+    expect(out).toContain(REDACTION_MARKER);
   });
 });
 
