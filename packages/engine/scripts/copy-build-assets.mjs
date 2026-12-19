@@ -30,6 +30,8 @@ copyByExt("src/bench", ".json", "dist/bench");
 copyByExt("src/stages/data", ".json", "dist/stages/data");
 copyByExt("src/review/data", ".json", "dist/review/data");
 copyByExt("src/stages", ".cjs", "dist/stages");
+// The output-redaction wasm core is read beside its loader module at runtime.
+copyByExt("src/redaction", ".wasm", "dist/redaction");
 
 // JIT methodology skills: the loader (src/agent/skills/index.ts) walks its own
 // module directory for *.yaml and validates each as a skill. Mirror the yaml

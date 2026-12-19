@@ -18,6 +18,7 @@
 import type { EventType, EventSink } from "./bus.js";
 import { eventBus } from "./bus.js";
 import { redactSensitiveHeaders } from "../shared/redact-headers.js";
+import { redactText } from "../redaction/index.js";
 
 // ── Bounds ──────────────────────────────────────────────────────────────────
 
@@ -68,7 +69,14 @@ function safeStr(value: unknown): string | undefined {
   // even if a safe-looking identifier somehow encodes auth material (e.g.
   // an agent name that is a JWT or AKIA key), it gets masked before
   // hitting stderr.
-  return redactSensitiveHeaders(value);
+  // Defense-in-depth: the shared output core first (the same function every
+  // other seam calls), then the header-name sweep. A redaction failure drops
+  // the field rather than emitting it raw.
+  try {
+    return redactSensitiveHeaders(redactText(value));
+  } catch {
+    return undefined;
+  }
 }
 
 function safeNum(value: unknown): number | undefined {

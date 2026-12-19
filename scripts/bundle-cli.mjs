@@ -112,6 +112,15 @@ if (rendererInputs.length) throw new Error(`Terminal renderer code entered the p
 
 cpSync("packages/web/dist", `${outdir}/dashboard`, { recursive: true });
 
+// Output-redaction wasm: the engine loader resolves it beside its module from
+// source or packages/engine/dist, and under dist/chunks/redaction/ once esbuild
+// moves the loader into a chunk. Copy it to both bundle-relative locations so
+// either layout resolves without a runtime path guess.
+mkdirSync(`${outdir}/chunks/redaction`, { recursive: true });
+copyFileSync("packages/engine/dist/redaction/conduit-redact.wasm", `${outdir}/chunks/redaction/conduit-redact.wasm`);
+mkdirSync(`${outdir}/redaction`, { recursive: true });
+copyFileSync("packages/engine/dist/redaction/conduit-redact.wasm", `${outdir}/redaction/conduit-redact.wasm`);
+
 // JIT methodology skills: packages/engine/src/agent/skills/index.ts walks its own
 // module directory (`new URL(".", import.meta.url)`) for *.yaml and validates
 // each as a skill. esbuild lands that loader in `dist/chunks/`, so the walk
