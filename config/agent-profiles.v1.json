@@ -3,7 +3,7 @@
   "kind": "AgentProfiles",
   "groups": {
     "repo": [
-      { "server": "nexus" }
+      { "server": "nexus", "tools": ["list_projects", "list_tasks", "get_task"] }
     ],
     "tracker-read": [
       {
@@ -41,17 +41,17 @@
       { "server": "telos-bridge", "tools": ["orca_status"] }
     ],
     "infra-read": [
-      { "server": "pangolin" },
+      { "server": "pangolin", "tools": ["pangolin_orgs", "pangolin_resources", "pangolin_roles", "pangolin_sites", "pangolin_targets", "pangolin_users"] },
       {
         "server": "netbird",
         "tools": [
           "get_account", "get_current_user", "get_dns_record", "get_dns_settings", "get_dns_zone",
           "get_group", "get_nameserver_group", "get_network", "get_network_resource", "get_network_router",
-          "get_peer", "get_policy", "get_posture_check", "get_route", "get_setup_key",
+          "get_peer", "get_policy", "get_posture_check", "get_route",
           "list_accessible_peers", "list_all_network_routers", "list_audit_events", "list_countries",
           "list_country_cities", "list_dns_records", "list_dns_zones", "list_groups",
           "list_nameserver_groups", "list_network_resources", "list_network_routers", "list_networks",
-          "list_peers", "list_policies", "list_posture_checks", "list_routes", "list_setup_keys",
+          "list_peers", "list_policies", "list_posture_checks", "list_routes",
           "list_users"
         ]
       }

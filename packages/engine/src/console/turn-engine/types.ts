@@ -325,6 +325,12 @@ export interface ConsoleSessionConfig {
    */
   approvals?: ApprovalsChoice;
   /**
+   * The agent profile's approval row. `deny` refuses every non-read-only call
+   * before the operator is asked; `auto` allows it without asking; `ask` keeps
+   * the normal per-action approval. Absent means no profile was selected.
+   */
+  approvalPolicy?: { policy: "ask" | "auto" | "deny"; timeoutSeconds?: number };
+  /**
    * Per-action approval callback used when `approvals` is `ask`. Invoked before
    * every non-read-only tool call; return true to allow, false to block with a
    * "denied" result. Not used otherwise. When absent, the gate falls through (the
