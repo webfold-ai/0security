@@ -44,6 +44,18 @@ export function consoleAgentScope(workspaceRoot: string, env: NodeJS.ProcessEnv 
   return { configs: filterMcpServerConfigs(configs, row.grants), row, grants: row.grants, agent, profile };
 }
 
+/**
+ * Scope a composed host (operator/service servers plus extension servers) to the
+ * agent's profile row. The extension host is layered on top of the base host, so
+ * this must run after both are composed: otherwise default deny would not cover
+ * extension-declared servers.
+ */
+export function scopeConsoleHost<T extends McpToolHost>(host: T | undefined, workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): T | McpToolHost | undefined {
+  if (!host || !env.ZERO_AGENT_PROFILES?.trim()) return host;
+  const scope = consoleAgentScope(workspaceRoot, env);
+  return scopeMcpHost(host, scope.grants ?? [], `agent "${scope.agent}"`);
+}
+
 /** Each console connects these configs independently: engine caches never cross chats. */
 export function consoleMcpConfig(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): McpServerConfig[] {
   // An explicit configuration (including [] or an empty string) is authoritative.

@@ -6,6 +6,7 @@ import { parseApprovals } from "@0/engine/shared";
 import { createHostLocalConsoleSession } from "./console-session.js";
 import { connectConsoleMcp } from "./console-mcp.js";
 import { connectExtensionMcp, connectExtensionRuns } from "./console-extension-mcp.js";
+import { scopeConsoleHost } from "./console-mcp.js";
 import { encodeHostConsoleFrames, HostConsoleFrameReader, HOST_CONSOLE_CALLBACKS, type HostConsoleFrame, type HostConsoleBootstrap } from "./host-console-protocol.js";
 import { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } from "./web/operator-services.js";
 
@@ -125,6 +126,7 @@ export async function runHostConsoleWorker(): Promise<void> {
         } as ConsoleSessionConfig["workflowAuthoring"];
         if (bootstrap.callbacks.includes("workflowInvoke")) config.workflowLifecycle = { invoke: (...args: unknown[]) => invoke("workflowInvoke", args) };
         mcpHost = connectExtensionMcp(await connectConsoleMcp(config.workspaceRoot ?? process.cwd()), config.workspaceRoot ?? process.cwd());
+        mcpHost = scopeConsoleHost(mcpHost, config.workspaceRoot ?? process.cwd());
         config.mcpHost = mcpHost; config.extensionRuns = connectExtensionRuns(config.workspaceRoot ?? process.cwd());
         session = createHostLocalConsoleSession(config, bootstrap.dbPath);
         await session.ready; snapshot(); emit({ type: "ready" }); return;

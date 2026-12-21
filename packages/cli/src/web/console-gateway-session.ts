@@ -1,7 +1,7 @@
 import { ConsoleGatewayError, type GatewayHost, type ManagedSession } from "./console-gateway-types.js";
 import { errorMessage, json, record } from "./console-gateway-input.js";
 import { loadOperatorInstructions } from "./operator-instructions.js";
-import { connectConsoleMcp } from "../console-mcp.js";
+import { connectConsoleMcp, consoleAgentScope, scopeConsoleHost } from "../console-mcp.js";
 import { connectExtensionMcp, connectExtensionRuns } from "../console-extension-mcp.js";
 import { SecurityWorkflowStore, resolveOsecDbPath } from "@0/engine/storage";
 import { mkdtempSync } from "node:fs";
@@ -76,8 +76,13 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
           let mcpHost: McpToolHost | undefined;
           try {
             mcpHost = connectExtensionMcp(await connectConsoleMcp(managed.workspacePath ?? host.projectPath), managed.workspacePath ?? host.projectPath);
+            // The extension host is layered on top of the base host; scope the composed host so
+            // default deny also covers extension-declared servers.
+            mcpHost = scopeConsoleHost(mcpHost, managed.workspacePath ?? host.projectPath);
+            const profileScope = process.env.ZERO_AGENT_PROFILES?.trim() ? consoleAgentScope(managed.workspacePath ?? host.projectPath) : undefined;
+            if (profileScope?.row) managed.approval = profileScope.row.approval;
             const extensionRuns = connectExtensionRuns(managed.workspacePath ?? host.projectPath);
-            session = createLocalConsoleSession({ ...localConfig, ...(mcpHost ? { mcpHost } : {}), ...(extensionRuns ? { extensionRuns } : {}) }, host.options.dbPath);
+            session = createLocalConsoleSession({ ...localConfig, ...(profileScope?.row ? { approvalPolicy: profileScope.row.approval } : {}), ...(mcpHost ? { mcpHost } : {}), ...(extensionRuns ? { extensionRuns } : {}) }, host.options.dbPath);
           } catch (error) { await mcpHost?.closeAll(); throw error; }
         }
       }

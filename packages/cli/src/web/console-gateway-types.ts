@@ -46,6 +46,8 @@ export type PendingDecision = { modeBasedToolApproval?: boolean; signal?: AbortS
 export type ManagedSession = {
   id: string; createdAt: string; updatedAt: string; /** ms of the last real message/turn event; restoring or saving never advances it. */ activityAt: number; role: DesktopConsoleRole;
   workerPolicy?: ConsoleWorkerPolicy;
+  /** The selected agent profile's approval row (policy + deadline), if a profile is configured. */
+  approval?: { policy: "ask" | "auto" | "deny"; timeoutSeconds: number };
   webSearchEnabled: boolean;
   autonomyRevision?: number; autonomyConfirmedRevision?: number;
   autonomyMode: DesktopConsoleAutonomyMode; title: string; titleSource: ConversationTitleSource; titleInFlight?: boolean; selection: ConsoleRuntimeSelection;

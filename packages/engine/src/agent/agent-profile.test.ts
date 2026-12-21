@@ -67,6 +67,10 @@ describe("parseAgentProfiles", () => {
     // The assignment table itself: a row that gains, loses or widens a server fails here.
     expect(row.grants.map(grant => grant.server)).toEqual(["nexus", "operately", "telos-bridge", "pangolin", "netbird"]);
     expect(row.grants.find(grant => grant.server === "netbird")!.tools!.every(tool => /^(get|list)_/.test(tool))).toBe(true);
+    // Setup keys enroll peers: an infra read never needs them.
+    expect(row.grants.find(grant => grant.server === "netbird")!.tools!.some(tool => /setup_key/.test(tool))).toBe(false);
+    expect(row.grants.find(grant => grant.server === "nexus")!.tools).toEqual(["list_projects", "list_tasks", "get_task"]);
+    expect(row.grants.find(grant => grant.server === "pangolin")!.tools).toHaveLength(6);
     expect(row.grants.find(grant => grant.server === "operately")!.tools!.some(tool => /^(delete_|create_space$|update_account$)/.test(tool))).toBe(false);
     expect(resolveAgentProfile(set, "console", "an-unknown-agent").grants).toEqual([]);
   });
