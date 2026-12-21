@@ -1,0 +1,98 @@
+{
+  "apiVersion": 1,
+  "kind": "AgentProfiles",
+  "groups": {
+    "repo": [
+      { "server": "nexus" }
+    ],
+    "tracker-read": [
+      {
+        "server": "operately",
+        "tools": [
+          "get_current_company", "get_me", "list_people", "get_person", "list_spaces", "get_space",
+          "list_projects", "get_project", "get_milestone", "list_milestone_tasks", "list_project_discussions",
+          "get_project_discussion", "list_project_check_ins", "get_project_check_in", "list_goals",
+          "list_project_contributors", "list_goal_discussions", "list_goal_check_ins", "get_goal",
+          "get_goal_check_in", "list_tasks", "get_task", "list_space_discussions", "list_task_statuses",
+          "get_space_discussion", "search", "search_full_text", "list_docs_and_files", "get_document",
+          "get_file", "get_link", "search_docs_and_files", "list_document_versions", "get_document_version",
+          "fetch", "list_project_templates", "get_project_template", "get_project_template_discussion",
+          "list_project_template_comments"
+        ]
+      }
+    ],
+    "tracker-write": [
+      {
+        "server": "operately",
+        "tools": [
+          "create_task", "update_task_name", "update_task_description", "update_task_status",
+          "update_task_due_date", "update_task_assignee", "update_task_milestone", "create_comment",
+          "create_project_check_in", "create_goal_check_in"
+        ]
+      }
+    ],
+    "memory": [
+      { "server": "telos-bridge", "tools": ["memory_recall", "memory_record"] }
+    ],
+    "policy": [
+      { "server": "telos-bridge", "tools": ["policy_check", "receipt_list"] }
+    ],
+    "orca": [
+      { "server": "telos-bridge", "tools": ["orca_status"] }
+    ],
+    "infra-read": [
+      { "server": "pangolin" },
+      {
+        "server": "netbird",
+        "tools": [
+          "get_account", "get_current_user", "get_dns_record", "get_dns_settings", "get_dns_zone",
+          "get_group", "get_nameserver_group", "get_network", "get_network_resource", "get_network_router",
+          "get_peer", "get_policy", "get_posture_check", "get_route", "get_setup_key",
+          "list_accessible_peers", "list_all_network_routers", "list_audit_events", "list_countries",
+          "list_country_cities", "list_dns_records", "list_dns_zones", "list_groups",
+          "list_nameserver_groups", "list_network_resources", "list_network_routers", "list_networks",
+          "list_peers", "list_policies", "list_posture_checks", "list_routes", "list_setup_keys",
+          "list_users"
+        ]
+      }
+    ]
+  },
+  "profiles": {
+    "console": {
+      "version": 1,
+      "description": "The wf-0security console deployment (CT 104). One row per agent kind; an unknown agent gets nothing.",
+      "agents": {
+        "console": {
+          "mcp": { "groups": ["repo", "tracker-read", "tracker-write", "memory", "policy", "orca", "infra-read"] },
+          "approval": { "policy": "ask", "timeoutSeconds": 300 },
+          "sandbox": { "execution": "local", "network": true }
+        },
+        "code": {
+          "mcp": { "groups": ["repo", "tracker-read"] },
+          "approval": { "policy": "ask", "timeoutSeconds": 300 },
+          "sandbox": { "execution": "local", "network": true }
+        },
+        "security": {
+          "mcp": { "groups": ["infra-read", "policy"] },
+          "approval": { "policy": "ask", "timeoutSeconds": 300 },
+          "sandbox": { "execution": "local", "network": true }
+        },
+        "discovery": {
+          "mcp": { "groups": ["infra-read"] },
+          "approval": { "policy": "ask", "timeoutSeconds": 300 },
+          "sandbox": { "execution": "local", "network": true }
+        },
+        "verify": {
+          "mcp": { "groups": ["tracker-read", "policy"] },
+          "approval": { "policy": "ask", "timeoutSeconds": 300 },
+          "sandbox": { "execution": "local", "network": true }
+        },
+        "report": {
+          "mcp": { "groups": ["tracker-read", "tracker-write", "policy"] },
+          "approval": { "policy": "ask", "timeoutSeconds": 300 },
+          "sandbox": { "execution": "local", "network": true }
+        }
+      }
+    }
+  }
+}

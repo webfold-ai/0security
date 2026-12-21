@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homeStateDir } from "@0/engine/shared";
-import { McpHost, connectMcpServers, parseMcpConfig, sanitizedEnv, type McpServerConfig } from "@0/engine";
+import { McpHost, connectMcpServers, parseMcpConfig, sanitizedEnv, type McpServerConfig, type McpToolHost } from "@0/engine";
+import { filterMcpServerConfigs, scopeMcpHost, type McpGrant } from "@0/engine";
+import { parseAgentProfilesJson, resolveAgentProfile, type AgentProfileRow } from "@0/engine";
 
 function findZeroverse(start: string): string | undefined {
   let directory = resolve(start);
@@ -13,6 +15,33 @@ function findZeroverse(start: string): string | undefined {
     const parent = dirname(directory); if (parent === directory) return undefined;
     directory = parent;
   }
+}
+
+export interface ConsoleAgentScope {
+  readonly configs: McpServerConfig[];
+  /** The agent's row, when a profile file is configured. */
+  readonly row?: AgentProfileRow;
+  readonly grants?: readonly McpGrant[];
+  readonly agent: string;
+  readonly profile?: string;
+}
+
+/**
+ * The MCP servers and tool grants for one agent. With `ZERO_AGENT_PROFILES` set,
+ * exactly one profile must be named and the agent's row decides what it sees
+ * (default deny: a missing row grants nothing). Without it, the legacy global
+ * `ZERO_MCP` applies unchanged, which is the documented rollback.
+ */
+export function consoleAgentScope(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): ConsoleAgentScope {
+  const configs = consoleMcpConfig(workspaceRoot, env);
+  const agent = env.ZERO_AGENT_NAME?.trim() || "console";
+  const file = env.ZERO_AGENT_PROFILES?.trim();
+  if (!file) return { configs, agent };
+  const profile = env.ZERO_AGENT_PROFILE?.trim();
+  if (!profile) throw new Error("ZERO_AGENT_PROFILES is set but ZERO_AGENT_PROFILE names no profile");
+  const set = parseAgentProfilesJson(readFileSync(file, "utf8"), { knownServers: configs.map(config => config.id) });
+  const row = resolveAgentProfile(set, profile, agent);
+  return { configs: filterMcpServerConfigs(configs, row.grants), row, grants: row.grants, agent, profile };
 }
 
 /** Each console connects these configs independently: engine caches never cross chats. */
@@ -57,7 +86,16 @@ function skipZeroverse(error: unknown): void {
 }
 
 /** The optional 0verse engine is skipped (one log line) when its environment is missing; `ZERO_MCP` configuration errors still fail. */
-export async function connectConsoleMcp(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<McpHost | undefined> {
+export async function connectConsoleMcp(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<McpToolHost | undefined> {
+  // A configured profile file is authoritative: only the agent's row is connected,
+  // and the shared host is scoped to its grants (default deny).
+  if (env.ZERO_AGENT_PROFILES?.trim()) {
+    const scope = consoleAgentScope(workspaceRoot, env);
+    // One line, no credential: which profile and row the console runs under, and what it grants.
+    console.info(`[console] MCP profile "${scope.profile}" agent "${scope.agent}": ${scope.configs.length} server(s), ${scope.grants?.length ?? 0} grant(s)`);
+    const host = await connectMcpServers(scope.configs);
+    return host ? scopeMcpHost(host, scope.grants ?? [], `agent "${scope.agent}"`) : undefined;
+  }
   let configs: McpServerConfig[];
   try { configs = consoleMcpConfig(workspaceRoot, env); }
   catch (error) { if (env.ZERO_MCP !== undefined) throw error; skipZeroverse(error); return connectMcpServers([]); }

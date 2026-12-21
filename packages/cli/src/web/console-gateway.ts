@@ -1,4 +1,4 @@
-import { ConsoleGatewayError, type ConsoleGatewayOptions, type ConsoleGatewaySessionFactoryInput, type ConsoleScheduleLifecycleAdapter, type ConsoleWorkflowLifecycleAdapter, type GatewayHost, type ManagedSession, type PendingDecision, type QueuedWorkflowRequest } from "./console-gateway-types.js";
+import { ConsoleGatewayError, type ConsoleGatewayOptions, type ConsoleGatewaySessionFactoryInput, type ConsoleScheduleLifecycleAdapter, type ConsoleWorkflowLifecycleAdapter, type GatewayHost, type ManagedSession, type PendingDecision, type QueuedWorkflowRequest, type ResolvedDecision } from "./console-gateway-types.js";
 import { ACTIVE_WORKERS, ACTIVITY_EVENTS, CONSOLE_CANCELLATION_TIMEOUT_MS, MAX_EVENTS, MAX_MESSAGE_LENGTH, MAX_OPERATOR_TEXT_LENGTH, MAX_QUEUED_MESSAGES, MAX_TARGET_LENGTH, allowedKeys, attributedMessages, errorMessage, json, messageInput, mode, object, publicExport, role, runtimeSelection, serverAuthorSchema, text, workerPolicy } from "./console-gateway-input.js";
 import { resolveThreadVerifier, type ThreadVerifier } from "./thread-verifier.js";
 import type { ChatSearchResult } from "./chat-search.js";
@@ -528,7 +528,7 @@ export class ConsoleGateway {
   #syncSessionRuntime(managed: ManagedSession, value: Parameters<ConsoleSession["reconfigureRuntime"]>[0]): Promise<void> { return syncSessionRuntime(this.#host, managed, value); }
 
   #applyPendingConfiguration(managed: ManagedSession): Promise<void> { return applyPendingConfiguration(this.#host, managed); }
-  #requestDecision(managed: ManagedSession, input: Omit<DesktopConsoleDecision, "id" | "context" | "ownerId">, ownerId: string, signal?: AbortSignal, validate?: PendingDecision["validate"], modeBasedToolApproval = false): Promise<DesktopConsoleDecisionResponse> { return requestDecision(this.#host, managed, input, ownerId, signal, validate, modeBasedToolApproval); }
+  #requestDecision(managed: ManagedSession, input: Omit<DesktopConsoleDecision, "id" | "context" | "ownerId">, ownerId: string, signal?: AbortSignal, validate?: PendingDecision["validate"], modeBasedToolApproval = false, timeoutMs?: number): Promise<ResolvedDecision> { return requestDecision(this.#host, managed, input, ownerId, signal, validate, modeBasedToolApproval, timeoutMs); }
   #canApproveModeDecision(managed: ManagedSession, ownerId: string | undefined, signal?: AbortSignal): boolean { return canApproveModeDecision(this.#host, managed, ownerId, signal); }
   #approveModeDecisions(managed: ManagedSession): void { return approveModeDecisions(this.#host, managed); }
   #denyDecisions(managed: ManagedSession, ownerId?: string): void { return denyDecisions(this.#host, managed, ownerId); }
