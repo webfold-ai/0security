@@ -1,5 +1,7 @@
 export { evaluateBeforeCommand } from "./hooks/before-command.js";
 export type { BeforeCommandDecision, BeforeCommandInput, BeforeCommandOutcome, BeforeCommandPolicy, BeforeCommandThread } from "./hooks/before-command.js";
+export { approvalReceiptPath, approvalTimeoutMs, recordApprovalReceipt } from "./hooks/approval-receipt.js";
+export type { ApprovalReceipt, ApprovalResolution } from "./hooks/approval-receipt.js";
 export { runBeforeCommand } from "./agent/before-command.js";
 export {
   withWorkflowAuditExecutionPolicy,
@@ -100,6 +102,10 @@ export {
   type McpServerConfig,
   type McpToolHost,
 } from "./agent/mcp-host.js";
+export { filterMcpServerConfigs, grantAllowsServer, grantAllowsTool, grantForServer, parseMcpGrants, scopeMcpHost } from "./agent/mcp-scope.js";
+export type { McpGrant } from "./agent/mcp-scope.js";
+export { DEFAULT_APPROVAL_TIMEOUT_SECONDS, parseAgentProfiles, parseAgentProfilesJson, resolveAgentProfile } from "./agent/agent-profile.js";
+export type { AgentProfile, AgentProfileLoadOptions, AgentProfileRow, AgentProfileSet } from "./agent/agent-profile.js";
 export type { ExtensionRunPort } from "./agent/types.js";
 // Named bundles of ZERO_FEATURE_* vars — the documented way to enable the
 // full FP moat for an A/B run. See `config/feature-presets.ts`.

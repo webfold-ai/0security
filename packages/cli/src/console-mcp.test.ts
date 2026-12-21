@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { createConsoleSession, type NativeRuntime, type NativeRuntimeResult } from "@0/engine";
-import { consoleMcpConfig, connectConsoleMcp } from "./console-mcp.js";
+import { consoleAgentScope, consoleMcpConfig, connectConsoleMcp } from "./console-mcp.js";
 const homes: string[] = [];
 afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
 function fixture() {
@@ -84,3 +84,34 @@ test("runtime setup paths are injected while explicit runtime env wins", () => {
   const config = consoleMcpConfig(home, { ZERO_0VERSE_RUNTIME_CONFIG: runtime, JAVA_HOME: home, ZEROVERSE_FLYWHEEL: "0" })[0]!;
   expect("env" in config && config.env).toMatchObject({ GHIDRA_INSTALL_DIR: home, JAVA_HOME: home, ZEROVERSE_WORKSPACE_ROOT: home, ZEROVERSE_FLYWHEEL: "0" });
 });
+
+describeProfiles();
+function describeProfiles() {
+  test("a profile scopes the MCP servers an agent gets, and an unknown agent gets none", () => {
+    const { home } = fixture();
+    const file = join(home, "profiles.json");
+    writeFileSync(file, JSON.stringify({
+      apiVersion: 1, kind: "AgentProfiles",
+      profiles: { console: { version: 1, description: "test", agents: {
+        console: { mcp: { grants: [{ server: "operately" }] } },
+        code: { mcp: { grants: [{ server: "operately", tools: ["get_task"] }] } },
+      } } },
+    }));
+    const env = {
+      ZERO_MCP: JSON.stringify([{ id: "operately", url: "https://projects.example/mcp" }, { id: "netbird", url: "https://netbird.example/mcp" }]),
+      ZERO_AGENT_PROFILES: file, ZERO_AGENT_PROFILE: "console",
+    };
+    expect(consoleAgentScope(home, { ...env, ZERO_AGENT_NAME: "code" }).configs.map(config => config.id)).toEqual(["operately"]);
+    expect(consoleAgentScope(home, { ...env, ZERO_AGENT_NAME: "unknown" }).configs).toEqual([]);
+    expect(consoleAgentScope(home, env).configs.map(config => config.id)).toEqual(["operately"]);
+    expect(() => consoleAgentScope(home, { ...env, ZERO_AGENT_PROFILE: "nope" })).toThrow(/Unknown agent profile/);
+    expect(() => consoleAgentScope(home, { ...env, ZERO_AGENT_PROFILE: undefined })).toThrow(/names no profile/);
+  });
+
+  test("a profile naming a server this deployment does not have is refused", () => {
+    const { home } = fixture();
+    const file = join(home, "profiles.json");
+    writeFileSync(file, JSON.stringify({ apiVersion: 1, kind: "AgentProfiles", profiles: { console: { version: 1, description: "test", agents: { console: { mcp: { grants: [{ server: "ghost" }] } } } } } }));
+    expect(() => consoleAgentScope(home, { ZERO_MCP: "[]", ZERO_AGENT_PROFILES: file, ZERO_AGENT_PROFILE: "console" })).toThrow(/unknown MCP server "ghost"/);
+  });
+}

@@ -11,6 +11,10 @@ export class ConsoleGatewayError extends Error {
   constructor(message: string, readonly statusCode: number) { super(message); this.name = "ConsoleGatewayError"; }
 }
 
+/** Why a pending decision ended. A timeout and an abort are denies, never allows. */
+export type DecisionResolution = "operator" | "timeout" | "aborted" | "policy-auto";
+export type ResolvedDecision = DesktopConsoleDecisionResponse & { resolution?: DecisionResolution };
+
 export type ConsoleGatewaySessionFactoryInput = Omit<ConsoleSessionConfig, "db" | "runtime"> & { runtime?: NativeRuntime; scanId: string; role: DesktopConsoleRole; autonomyMode: DesktopConsoleAutonomyMode };
 export interface ConsoleWorkflowLifecycleAdapter {
   invoke(sessionId: string, name: string, args: Record<string, unknown>, capabilities?: { allowApply?: boolean }): unknown | Promise<unknown>;
@@ -117,7 +121,7 @@ export interface GatewayHost {
   privateTranscript(managed: ManagedSession, id: string): StoredSession;
   processIdleWork(managed: ManagedSession): Promise<void>;
   refreshStatus(managed: ManagedSession): void;
-  requestDecision(managed: ManagedSession, input: Omit<DesktopConsoleDecision, "id" | "context" | "ownerId">, ownerId: string, signal?: AbortSignal, validate?: PendingDecision["validate"], modeBasedToolApproval?: boolean): Promise<DesktopConsoleDecisionResponse>;
+  requestDecision(managed: ManagedSession, input: Omit<DesktopConsoleDecision, "id" | "context" | "ownerId">, ownerId: string, signal?: AbortSignal, validate?: PendingDecision["validate"], modeBasedToolApproval?: boolean, timeoutMs?: number): Promise<ResolvedDecision>;
   require(id: string): ManagedSession;
   requireOpen(id: string): ManagedSession;
   save(managed: ManagedSession): boolean;

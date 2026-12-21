@@ -1,11 +1,32 @@
-import { ConsoleGatewayError, type GatewayHost, type ManagedSession, type PendingDecision } from "./console-gateway-types.js";
+import { ConsoleGatewayError, type DecisionResolution, type GatewayHost, type ManagedSession, type PendingDecision, type ResolvedDecision } from "./console-gateway-types.js";
 import { parseDecisionResponse, validOperatorAnswer } from "./console-gateway-input.js";
-import type { ConsoleSessionConfig } from "@0/engine";
+import { approvalTimeoutMs, recordApprovalReceipt, type ConsoleSessionConfig, type ApprovalReceipt } from "@0/engine";
 import type { DesktopConsoleDecision, DesktopConsoleDecisionResponse, DesktopConsoleSession } from "@0/engine/shared";
+
+function receiptFor(host: GatewayHost, managed: ManagedSession, tool: string, risk: { level: string } | undefined, approved: boolean, resolution: DecisionResolution): ApprovalReceipt {
+  return {
+    version: 1,
+    id: host.createId(),
+    at: host.now().toISOString(),
+    tool,
+    ...(risk ? { risk: risk.level } : {}),
+    decision: approved ? "approved" : "denied",
+    reason: resolution,
+    ...(process.env.ZERO_AGENT_PROFILE?.trim() ? { profile: process.env.ZERO_AGENT_PROFILE.trim() } : {}),
+    ...(process.env.ZERO_AGENT_NAME?.trim() ? { agent: process.env.ZERO_AGENT_NAME.trim() } : {}),
+  };
+}
 
 export function decisionCallbacks(host: GatewayHost, managed: ManagedSession): Pick<ConsoleSessionConfig, "approveTool" | "askOperator"> {
   return {
-    approveTool: async (call, risk) => (await host.requestDecision(managed, { kind: "tool", title: "Confirm tool action", detail: "Standard mode requires explicit confirmation before this action runs. Risk classification is advisory, never an authorization bypass.", call: host.withCallId(call), ...(risk ? { risk } : {}) }, managed.turnOwner ?? "session", managed.abort?.signal, undefined, call.name !== "mcp_tools_approve")).approve,
+    approveTool: async (call, risk) => {
+      const response: ResolvedDecision = await host.requestDecision(managed, { kind: "tool", title: "Confirm tool action", detail: "Standard mode requires explicit confirmation before this action runs. Risk classification is advisory, never an authorization bypass.", call: host.withCallId(call), ...(risk ? { risk } : {}) }, managed.turnOwner ?? "session", managed.abort?.signal, undefined, call.name !== "mcp_tools_approve", approvalTimeoutMs());
+      // Deny by default: only an explicit yes allows the action.
+      const approved = response.approve === true;
+      const recorded = recordApprovalReceipt(receiptFor(host, managed, call.name, risk, approved, response.resolution ?? "operator"));
+      if (!recorded.ok) console.error(`[approval] receipt could not be recorded: ${recorded.error}`);
+      return approved;
+    },
     askOperator: async (request) => {
       const response = await host.requestDecision(managed, { kind: "operator-question", title: "Operator input requested", detail: "Answering provides information only; it authorizes no tool.", questions: request.questions.map((question) => ({ ...question, allowCustom: question.allowCustom || !question.options?.length, options: question.options?.map((option) => ({ label: option.label, ...(option.description ? { description: option.description } : {}), ...(option.recommended ? { recommended: true } : {}) })) })) }, managed.turnOwner ?? "session", managed.abort?.signal, (response) => !response.approve || validOperatorAnswer(request, response) !== null);
       return validOperatorAnswer(request, response);
@@ -13,15 +34,33 @@ export function decisionCallbacks(host: GatewayHost, managed: ManagedSession): P
   };
 }
 
-export function requestDecision(host: GatewayHost, managed: ManagedSession, input: Omit<DesktopConsoleDecision, "id" | "context" | "ownerId">, ownerId: string, signal?: AbortSignal, validate?: PendingDecision["validate"], modeBasedToolApproval = false): Promise<DesktopConsoleDecisionResponse> {
-  if (managed.status === "closed" || signal?.aborted) return Promise.resolve({ approve: false });
+export function requestDecision(host: GatewayHost, managed: ManagedSession, input: Omit<DesktopConsoleDecision, "id" | "context" | "ownerId">, ownerId: string, signal?: AbortSignal, validate?: PendingDecision["validate"], modeBasedToolApproval = false, timeoutMs?: number): Promise<ResolvedDecision> {
+  if (managed.status === "closed" || signal?.aborted) return Promise.resolve({ approve: false, resolution: "aborted" });
   // A worker may have requested Standard approval just before the policy ack.
-  if (modeBasedToolApproval && host.canApproveModeDecision(managed, ownerId, signal)) return Promise.resolve({ approve: true });
-  const deferred = Promise.withResolvers<DesktopConsoleDecisionResponse>();
+  if (modeBasedToolApproval && host.canApproveModeDecision(managed, ownerId, signal)) return Promise.resolve({ approve: true, resolution: "policy-auto" });
+  const deferred = Promise.withResolvers<ResolvedDecision>();
   const decision: DesktopConsoleDecision = { ...input, id: host.createId(), ownerId, context: { role: managed.role, autonomyMode: "changes" } };
-  const onAbort = () => { const pending = managed.pending.get(decision.id); if (!pending) return; managed.pending.delete(decision.id); pending.resolve({ approve: false }); host.emit(managed, { type: "decision-resolved", decisionId: decision.id, approved: false }); host.refreshStatus(managed); };
-  managed.pending.set(decision.id, { decision, modeBasedToolApproval, signal, ...(validate ? { validate } : {}), resolve: (response) => { signal?.removeEventListener("abort", onAbort); deferred.resolve(response); } });
-  signal?.addEventListener("abort", onAbort, { once: true }); managed.status = "waiting"; host.emitSession(managed); host.emit(managed, { type: "decision", decision });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const finish = (response: DesktopConsoleDecisionResponse, resolution: DecisionResolution): void => {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    deferred.resolve({ ...response, resolution });
+  };
+  const settle = (response: DesktopConsoleDecisionResponse, resolution: DecisionResolution): void => {
+    if (!managed.pending.delete(decision.id)) return;
+    finish(response, resolution);
+    host.emit(managed, { type: "decision-resolved", decisionId: decision.id, approved: response.approve === true });
+    host.refreshStatus(managed);
+  };
+  const onAbort = (): void => settle({ approve: false }, "aborted");
+  managed.pending.set(decision.id, { decision, modeBasedToolApproval, signal, ...(validate ? { validate } : {}), resolve: (response) => finish(response, "operator") });
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (timeoutMs !== undefined && timeoutMs > 0) {
+    // A timeout is a deny. It also removes the request so a late answer cannot approve a stale action.
+    timer = setTimeout(() => settle({ approve: false }, "timeout"), timeoutMs);
+    timer.unref?.();
+  }
+  managed.status = "waiting"; host.emitSession(managed); host.emit(managed, { type: "decision", decision });
   return deferred.promise;
 }
 
