@@ -20,7 +20,9 @@ function receiptFor(host: GatewayHost, managed: ManagedSession, tool: string, ri
 export function decisionCallbacks(host: GatewayHost, managed: ManagedSession): Pick<ConsoleSessionConfig, "approveTool" | "askOperator"> {
   return {
     approveTool: async (call, risk) => {
-      const response: ResolvedDecision = await host.requestDecision(managed, { kind: "tool", title: "Confirm tool action", detail: "Standard mode requires explicit confirmation before this action runs. Risk classification is advisory, never an authorization bypass.", call: host.withCallId(call), ...(risk ? { risk } : {}) }, managed.turnOwner ?? "session", managed.abort?.signal, undefined, call.name !== "mcp_tools_approve", approvalTimeoutMs());
+      // The selected profile's deadline wins over the environment default; a timeout is a deny.
+      const timeoutMs = managed.approval ? managed.approval.timeoutSeconds * 1000 : approvalTimeoutMs();
+      const response: ResolvedDecision = await host.requestDecision(managed, { kind: "tool", title: "Confirm tool action", detail: "Standard mode requires explicit confirmation before this action runs. Risk classification is advisory, never an authorization bypass.", call: host.withCallId(call), ...(risk ? { risk } : {}) }, managed.turnOwner ?? "session", managed.abort?.signal, undefined, call.name !== "mcp_tools_approve", timeoutMs);
       // Deny by default: only an explicit yes allows the action.
       const approved = response.approve === true;
       const recorded = recordApprovalReceipt(receiptFor(host, managed, call.name, risk, approved, response.resolution ?? "operator"));

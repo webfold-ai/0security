@@ -455,9 +455,14 @@ export function createConsoleSession(config: ConsoleSessionConfig): ConsoleSessi
   // engine cannot invent an operator to ask, and this mirrors every other gate's
   // "no callback → defer to the layers beneath" contract.
   async function maybeApproveTool(call: ToolCall): Promise<"approved" | ToolResult> {
+    if (readOnlyTools[call.name]) return "approved";
+    // The agent profile's row decides first. A deny is enforced without asking;
+    // an auto row is an explicit operator decision made in the reviewed profile.
+    const profileApproval = config.approvalPolicy;
+    if (profileApproval?.policy === "deny") return { success: false, output: null, error: `Tool "${call.name}" was refused by the agent profile's approval policy.` };
+    if (profileApproval?.policy === "auto") return "approved";
     const approveTool = config.approveTool;
     if (!approveTool) return "approved";
-    if (readOnlyTools[call.name]) return "approved";
 
     // Presentation-only risk assessment, computed here (pre-decision) so it
     // reaches the operator's prompt BEFORE they choose. It NEVER changes whether
