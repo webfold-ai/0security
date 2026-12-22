@@ -1,9 +1,9 @@
 ---
 title: Agent profiles
-description: One named, versioned row per agent for MCP grants, approval policy and sandbox settings.
+description: One named, versioned row per agent for MCP grants and approval policy.
 ---
 
-An agent profile is the committed answer to "what may this agent use". It bundles the MCP servers and tools an agent is granted, its approval policy and its sandbox settings. An agent runs under exactly one profile, and a change is a reviewed diff of a JSON file - not an edit to a running host.
+An agent profile is the committed answer to "what may this agent use". It bundles the MCP servers and tools an agent is granted and its approval policy. An agent runs under exactly one profile, and a change is a reviewed diff of a JSON file - not an edit to a running host.
 
 ## The file
 
@@ -21,8 +21,7 @@ An agent profile is the committed answer to "what may this agent use". It bundle
       "agents": {
         "console": {
           "mcp": { "groups": ["tracker-read"] },
-          "approval": { "policy": "ask", "timeoutSeconds": 300 },
-          "sandbox": { "execution": "local", "network": true }
+          "approval": { "policy": "ask", "timeoutSeconds": 300 }
         }
       }
     }
@@ -33,7 +32,7 @@ An agent profile is the committed answer to "what may this agent use". It bundle
 - **`groups`** are named grant bundles. A grant is `{ "server": "<id>" }` for every tool of a server, or `{ "server": "<id>", "tools": ["<tool>", ...] }` for named tools only.
 - **`agents.<name>.mcp`** declares `groups` and/or direct `grants`. Overlapping grants for one server union their tools; a server-wide grant absorbs a narrower one.
 - **`approval.policy`** is `ask` (a consent-needing action goes to the operator), `auto` (never asks) or `deny` (refuses it outright). A timeout is a deny.
-- **`sandbox`** records the execution profile (`local` or `smolvm`) and whether the agent's tools may reach the network.
+- **`sandbox` is not a profile field.** The execution profile (`local` or `smolvm`) is a host setting and the network policy belongs to the tool sandbox, so a `sandbox` key is refused as an unknown field rather than stored and ignored.
 
 ## Default deny
 

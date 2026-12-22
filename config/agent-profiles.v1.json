@@ -64,33 +64,27 @@
       "agents": {
         "console": {
           "mcp": { "groups": ["repo", "tracker-read", "tracker-write", "memory", "policy", "orca", "infra-read"] },
-          "approval": { "policy": "ask", "timeoutSeconds": 300 },
-          "sandbox": { "execution": "local", "network": true }
+          "approval": { "policy": "ask", "timeoutSeconds": 300 }
         },
         "code": {
           "mcp": { "groups": ["repo", "tracker-read"] },
-          "approval": { "policy": "ask", "timeoutSeconds": 300 },
-          "sandbox": { "execution": "local", "network": true }
+          "approval": { "policy": "ask", "timeoutSeconds": 300 }
         },
         "security": {
           "mcp": { "groups": ["infra-read", "policy"] },
-          "approval": { "policy": "ask", "timeoutSeconds": 300 },
-          "sandbox": { "execution": "local", "network": true }
+          "approval": { "policy": "ask", "timeoutSeconds": 300 }
         },
         "discovery": {
           "mcp": { "groups": ["infra-read"] },
-          "approval": { "policy": "ask", "timeoutSeconds": 300 },
-          "sandbox": { "execution": "local", "network": true }
+          "approval": { "policy": "ask", "timeoutSeconds": 300 }
         },
         "verify": {
           "mcp": { "groups": ["tracker-read", "policy"] },
-          "approval": { "policy": "ask", "timeoutSeconds": 300 },
-          "sandbox": { "execution": "local", "network": true }
+          "approval": { "policy": "ask", "timeoutSeconds": 300 }
         },
         "report": {
           "mcp": { "groups": ["tracker-read", "tracker-write", "policy"] },
-          "approval": { "policy": "ask", "timeoutSeconds": 300 },
-          "sandbox": { "execution": "local", "network": true }
+          "approval": { "policy": "ask", "timeoutSeconds": 300 }
         }
       }
     }

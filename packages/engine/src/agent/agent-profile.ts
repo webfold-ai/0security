@@ -1,8 +1,8 @@
 /**
  * Agent configuration profiles: one named, versioned row per agent.
  *
- * A profile bundles the MCP/tool grants, the model, the approval policy and the
- * sandbox settings for an agent. An agent runs under exactly one profile, and a
+ * A profile bundles the MCP/tool grants, the model and the approval policy for
+ * an agent. An agent runs under exactly one profile, and a
  * change to a profile is a reviewed diff of the committed JSON file
  * (`config/agent-profiles.v1.json`), not an ad-hoc environment edit.
  *
@@ -35,12 +35,6 @@ const approvalSchema = z.strictObject({
   timeoutSeconds: z.number().int().positive().max(86_400).optional(),
 });
 
-const sandboxSchema = z.strictObject({
-  execution: z.enum(["local", "smolvm"]).optional(),
-  /** Whether the agent's tools may reach the network at all. */
-  network: z.boolean().optional(),
-});
-
 const modelNameSchema = z.string().min(1).optional();
 
 const agentSchema = z.strictObject({
@@ -52,7 +46,6 @@ const agentSchema = z.strictObject({
   }).optional(),
   [MODEL_KEY]: modelNameSchema,
   approval: approvalSchema.optional(),
-  sandbox: sandboxSchema.optional(),
 });
 
 const profileSchema = z.strictObject({
@@ -74,7 +67,6 @@ export interface AgentProfileRow {
   readonly grants: readonly McpGrant[];
   readonly [MODEL_KEY]?: string;
   readonly approval: { readonly policy: "ask" | "auto" | "deny"; readonly timeoutSeconds: number };
-  readonly sandbox: { readonly execution?: "local" | "smolvm"; readonly network?: boolean };
 }
 
 export interface AgentProfile {
@@ -158,7 +150,6 @@ export function parseAgentProfiles(value: unknown, options: AgentProfileLoadOpti
           policy: agent.approval?.policy ?? "ask",
           timeoutSeconds: agent.approval?.timeoutSeconds ?? DEFAULT_APPROVAL_TIMEOUT_SECONDS,
         },
-        sandbox: { ...(agent.sandbox?.execution ? { execution: agent.sandbox.execution } : {}), ...(agent.sandbox?.network !== undefined ? { network: agent.sandbox.network } : {}) },
       });
     }
     profiles.set(profileName, { name: profileName, version: profile.version, description: profile.description, agents });
@@ -189,6 +180,5 @@ export function resolveAgentProfile(set: AgentProfileSet, profileName: string, a
     name: agentName,
     grants: [],
     approval: { policy: "deny", timeoutSeconds: DEFAULT_APPROVAL_TIMEOUT_SECONDS },
-    sandbox: {},
   };
 }

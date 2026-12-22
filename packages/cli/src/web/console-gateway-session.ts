@@ -54,10 +54,16 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
       } else {
         managed.execution = { backend: "local", status: "pending", workspacePath: host.projectPath };
         if (!managed.runtime) { const created = await createWebConsoleRuntime(managed.selection, { allowChatGptPlan: host.options.allowChatGptPlan !== false, ...(managed.requiredProgramConnectionIdentity !== undefined ? { requiredProgramConnectionIdentity: managed.requiredProgramConnectionIdentity } : {}) }); managed.runtime = created.runtime; managed.info = created.info; }
+        // The profile's approval row applies to every local path, including the
+        // host-console worker: it is part of the config the worker receives, and
+        // it bounds the operator decision deadline.
+        const profileScope = process.env.ZERO_AGENT_PROFILES?.trim() ? consoleAgentScope(managed.workspacePath ?? host.projectPath) : undefined;
+        if (profileScope?.row) managed.approval = profileScope.row.approval;
         const localConfig: Omit<ConsoleSessionConfig, "db"> = {
           runtime: managed.runtime, costModel: managed.runtime.resolvedModel(), contextWindowTokens: managed.info?.contextWindowTokens ?? undefined,
           compaction: { enabled: settings.autoCompaction, thresholdFraction: Number.parseFloat(settings.compactionThreshold) / 100 },
           scanId: managed.id, refineObjective: false, role: managed.role, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy),
+          ...(profileScope?.row ? { approvalPolicy: profileScope.row.approval } : {}),
           initialMessages: managed.initialMessages, skillDiscoveryOptions, skillAuthoring, skillEditor,
           ...(host.workflowLifecycle ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}),
           workspaceRoot: managed.workspacePath ?? host.projectPath,
@@ -79,10 +85,8 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
             // The extension host is layered on top of the base host; scope the composed host so
             // default deny also covers extension-declared servers.
             mcpHost = scopeConsoleHost(mcpHost, managed.workspacePath ?? host.projectPath);
-            const profileScope = process.env.ZERO_AGENT_PROFILES?.trim() ? consoleAgentScope(managed.workspacePath ?? host.projectPath) : undefined;
-            if (profileScope?.row) managed.approval = profileScope.row.approval;
             const extensionRuns = connectExtensionRuns(managed.workspacePath ?? host.projectPath);
-            session = createLocalConsoleSession({ ...localConfig, ...(profileScope?.row ? { approvalPolicy: profileScope.row.approval } : {}), ...(mcpHost ? { mcpHost } : {}), ...(extensionRuns ? { extensionRuns } : {}) }, host.options.dbPath);
+            session = createLocalConsoleSession({ ...localConfig, ...(mcpHost ? { mcpHost } : {}), ...(extensionRuns ? { extensionRuns } : {}) }, host.options.dbPath);
           } catch (error) { await mcpHost?.closeAll(); throw error; }
         }
       }
