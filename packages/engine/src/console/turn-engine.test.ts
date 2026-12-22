@@ -465,6 +465,38 @@ describe("Console autonomy — standard mode (per-action approval)", () => {
 
 });
 
+describe("Console autonomy — agent profile approval policy", () => {
+  const toolTurn = () => new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "c1", name: "bash", input: { command: "echo hi" } }], stopReason: "tool_use", durationMs: 1 },
+    endTurn("Done."),
+  ]);
+
+  it("deny refuses an effectful tool without asking the operator", async () => {
+    let prompted = 0;
+    const session = createConsoleSession({ runtime: toolTurn(), autonomyMode: "standard", approvalPolicy: { policy: "deny" }, approveTool: async () => { prompted += 1; return true; } });
+    const outcome = await session.send("run it");
+    expect(prompted).toBe(0);
+    expect(outcome.toolCalls[0].result.success).toBe(false);
+    expect(outcome.toolCalls[0].result.error).toContain("refused by the agent profile");
+  });
+
+  it("auto proceeds without asking the operator", async () => {
+    let prompted = 0;
+    const session = createConsoleSession({ runtime: toolTurn(), autonomyMode: "standard", approvalPolicy: { policy: "auto" }, approveTool: async () => { prompted += 1; return false; } });
+    const outcome = await session.send("run it");
+    expect(prompted).toBe(0);
+    expect(outcome.toolCalls[0].result.success).toBe(true);
+  });
+
+  it("ask keeps the normal per-action prompt", async () => {
+    let prompted = 0;
+    const session = createConsoleSession({ runtime: toolTurn(), autonomyMode: "standard", approvalPolicy: { policy: "ask" }, approveTool: async () => { prompted += 1; return true; } });
+    const outcome = await session.send("run it");
+    expect(prompted).toBe(1);
+    expect(outcome.toolCalls[0].result.success).toBe(true);
+  });
+});
+
 
 describe("Console autonomy — approval integrity", () => {
 

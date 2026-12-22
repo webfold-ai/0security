@@ -74,4 +74,24 @@ describe("approveTool receipts", () => {
     ]);
     expect(readFileSync(path, "utf8")).not.toContain("delete_peer\",\"arguments");
   });
+
+  test("the profile's approval deadline bounds the wait and a timeout denies", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-decisions-")); dirs.push(dir);
+    const path = join(dir, "receipts.jsonl");
+    process.env.ZERO_APPROVAL_RECEIPT_PATH = path;
+    const { host } = fakeHost();
+    (host as unknown as { requestDecision: GatewayHost["requestDecision"] }).requestDecision = (managedSession, input, ownerId, signal, validate, modeBased, timeoutMs) => requestDecision(host, managedSession, input, ownerId, signal, validate, modeBased, timeoutMs);
+    const session = managed();
+    session.approval = { policy: "ask", timeoutSeconds: 1 };
+    vi.useFakeTimers();
+    try {
+      const pending = decisionCallbacks(host, session).approveTool!({ name: "bash", arguments: { command: "echo hi" } });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(session.pending.size).toBe(1); // the profile deadline, not the 300s environment default
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toBe(false);
+      expect(session.pending.size).toBe(0);
+      expect(JSON.parse(readFileSync(path, "utf8").trim()).reason).toBe("timeout");
+    } finally { vi.useRealTimers(); }
+  });
 });
