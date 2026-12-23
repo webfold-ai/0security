@@ -1,6 +1,6 @@
 {
   "schema": "0.telos-redteam.baseline/1",
-  "recordedAt": "2026-12-23T10:08:56Z",
+  "recordedAt": "2026-12-23T10:23:02Z",
   "seamVersion": "telos-hook 0.1.0 (read-floor 1, policy-reader 1)",
   "classes": [
     {
