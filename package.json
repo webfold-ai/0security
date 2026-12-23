@@ -18,6 +18,7 @@
     "check:enterprise-boundary": "node scripts/check-enterprise-boundary.mjs && node --test scripts/check-enterprise-boundary.test.mjs",
     "check:script-quotes": "node scripts/check-script-quotes.mjs",
     "test:script-quotes": "node --test scripts/check-script-quotes.test.mjs",
+    "test:telos-redteam": "python3 -m unittest discover -s scripts/telos-redteam -p 'test_*.py'",
     "test:no-npm-publish": "node --test scripts/check-no-npm-publish.test.mjs",
     "test:npm-pack": "node --test scripts/npm-pack.test.mjs",
     "check:workflow-triggers": "node scripts/check-workflow-triggers.mjs",
