@@ -31,6 +31,7 @@ services/
 **/.foxguard.yml
 
 # Local scratch and engagement output; never commit
+.telos-redteam/
 /tmp/
 /ex.sh
 /test1_handshake*.py

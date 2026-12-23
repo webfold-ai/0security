@@ -69,6 +69,7 @@ export const GROUPS = {
     "pnpm test:npm-pack",
     "pnpm check:no-npm-publish",
     "pnpm test:script-quotes",
+    "pnpm test:telos-redteam",
     "pnpm check:script-quotes",
     "pnpm test:test-changed",
     "pnpm check:release-notes",
