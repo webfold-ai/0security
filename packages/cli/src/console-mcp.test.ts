@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { createConsoleSession, type NativeRuntime, type NativeRuntimeResult } from "@0/engine";
-import { consoleAgentScope, consoleMcpConfig, connectConsoleMcp } from "./console-mcp.js";
+import { fileURLToPath } from "node:url";
+import { POLICY_SET_BESIDE, POLICY_SET_OFF, consoleAgentScope, consoleMcpConfig, connectConsoleMcp } from "./console-mcp.js";
 const homes: string[] = [];
 afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
 function fixture() {
@@ -100,6 +101,8 @@ function describeProfiles() {
     const env = {
       ZERO_MCP: JSON.stringify([{ id: "operately", url: "https://projects.example/mcp" }, { id: "netbird", url: "https://netbird.example/mcp" }]),
       ZERO_AGENT_PROFILES: file, ZERO_AGENT_PROFILE: "console",
+      // This fixture is not the Telos set's render: the check is turned off, loudly (see the policy-set tests below).
+      ZERO_AGENT_POLICY_SET: POLICY_SET_OFF,
     };
     expect(consoleAgentScope(home, { ...env, ZERO_AGENT_NAME: "code" }).configs.map(config => config.id)).toEqual(["operately"]);
     expect(consoleAgentScope(home, { ...env, ZERO_AGENT_NAME: "unknown" }).configs).toEqual([]);
@@ -112,6 +115,72 @@ function describeProfiles() {
     const { home } = fixture();
     const file = join(home, "profiles.json");
     writeFileSync(file, JSON.stringify({ apiVersion: 1, kind: "AgentProfiles", profiles: { console: { version: 1, description: "test", agents: { console: { mcp: { grants: [{ server: "ghost" }] } } } } } }));
-    expect(() => consoleAgentScope(home, { ZERO_MCP: "[]", ZERO_AGENT_PROFILES: file, ZERO_AGENT_PROFILE: "console" })).toThrow(/unknown MCP server "ghost"/);
+    expect(() => consoleAgentScope(home, { ZERO_MCP: "[]", ZERO_AGENT_PROFILES: file, ZERO_AGENT_PROFILE: "console", ZERO_AGENT_POLICY_SET: POLICY_SET_OFF })).toThrow(/unknown MCP server "ghost"/);
+  });
+
+  test("the committed profile file and the pinned Telos set load together: every granted server survives for its agent", () => {
+    const { home } = fixture();
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    const env = {
+      ZERO_MCP: JSON.stringify(["nexus", "operately", "telos-bridge", "pangolin", "netbird"].map(id => ({ id, url: `https://${id}.example/mcp` }))),
+      ZERO_AGENT_PROFILES: join(root, "config/agent-profiles.v1.json"), ZERO_AGENT_PROFILE: "console",
+    };
+    const servers = (agent: string): string[] => consoleAgentScope(home, { ...env, ZERO_AGENT_NAME: agent }).configs.map(config => config.id);
+    expect(servers("console")).toEqual(["nexus", "operately", "telos-bridge", "pangolin", "netbird"]);
+    expect(servers("code")).toEqual(["nexus", "operately"]);
+    expect(servers("security")).toEqual(["telos-bridge", "pangolin", "netbird"]);
+    expect(servers("discovery")).toEqual(["pangolin", "netbird"]);
+    expect(servers("verify")).toEqual(["operately", "telos-bridge"]);
+    expect(servers("report")).toEqual(["operately", "telos-bridge"]);
+    const scope = consoleAgentScope(home, env);
+    expect(scope.policySet).toBe(join(root, "config", POLICY_SET_BESIDE));
+    expect(scope.grants?.map(grant => [grant.server, grant.tools?.length])).toEqual([["nexus", 3], ["operately", 49], ["telos-bridge", 5], ["pangolin", 6], ["netbird", 31]]);
+    expect(consoleAgentScope(home, { ...env, ZERO_AGENT_NAME: "ghost" })).toMatchObject({ configs: [], grants: [], policySet: scope.policySet });
+  });
+
+  test("a profile file that differs from the Telos set is refused at load, naming the difference; a missing set is a named error, never a silent trust", () => {
+    const { home } = fixture();
+    const dir = join(home, "telos"); mkdirSync(dir, { recursive: true });
+    const cedar = [
+      'permit (principal == Margin::Agent::"agent-console", action == Action::"invoke", resource is Margin::Capability)',
+      "when {",
+      '  ["mcp.tool.operately.get_task"].contains(resource.name)',
+      "};",
+      "",
+      'forbid (principal, action, resource)',
+      'when { resource.name == "mcp.tool.operately.delete_task" };',
+    ].join("\n");
+    writeFileSync(join(dir, "agent_profiles.cedar"), cedar);
+    const file = join(home, "profiles.json");
+    const profile = (tools: string[]): string => JSON.stringify({ apiVersion: 1, kind: "AgentProfiles", profiles: { console: { version: 1, description: "d", agents: { console: { mcp: { grants: [{ server: "operately", tools }] } } } } } });
+    const env = { ZERO_MCP: '[{"id":"operately","url":"https://operately.example/mcp"}]', ZERO_AGENT_PROFILES: file, ZERO_AGENT_PROFILE: "console" };
+    writeFileSync(file, profile(["get_task"]));
+    expect(consoleAgentScope(home, env).grants).toEqual([{ server: "operately", tools: ["get_task"] }]);
+    writeFileSync(file, profile(["get_task", "delete_task"]));
+    expect(() => consoleAgentScope(home, env)).toThrow(/agents\.console: differs from the policy set - granted but not in the set: "operately\.delete_task"/);
+    writeFileSync(file, profile(["list_tasks"]));
+    expect(() => consoleAgentScope(home, env)).toThrow(/in the set but not granted: "operately\.get_task"/);
+    // ZERO_AGENT_POLICY_SET names the set explicitly; a path that does not exist is the named error.
+    expect(() => consoleAgentScope(home, { ...env, ZERO_AGENT_POLICY_SET: join(home, "missing.cedar") })).toThrow(/the Telos policy set at .*missing\.cedar cannot be read/);
+    // No set beside the profile file and no variable: the same named error, with the way out in the message.
+    const bare = join(home, "bare"); mkdirSync(bare);
+    writeFileSync(join(bare, "profiles.json"), profile(["get_task"]));
+    expect(() => consoleAgentScope(home, { ...env, ZERO_AGENT_PROFILES: join(bare, "profiles.json") })).toThrow(/cannot be read .*set ZERO_AGENT_POLICY_SET/);
+    // A set that does not parse is a named error too.
+    writeFileSync(join(dir, "agent_profiles.cedar"), 'permit (principal is Margin::Agent) when { resource.name == "x" };');
+    expect(() => consoleAgentScope(home, env)).toThrow(/does not parse: agent profiles cedar: a permit without a profile principal/);
+  });
+
+  test("the policy-set check is turned off only by the literal none, with one warning line", () => {
+    const { home } = fixture();
+    const file = join(home, "profiles.json");
+    writeFileSync(file, JSON.stringify({ apiVersion: 1, kind: "AgentProfiles", profiles: { console: { version: 1, description: "test", agents: { console: { mcp: { grants: [{ server: "operately", tools: ["anything"] }] } } } } } }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const scope = consoleAgentScope(home, { ZERO_MCP: '[{"id":"operately","url":"https://operately.example/mcp"}]', ZERO_AGENT_PROFILES: file, ZERO_AGENT_PROFILE: "console", ZERO_AGENT_POLICY_SET: POLICY_SET_OFF });
+      expect(scope.policySet).toBe("off");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("policy set check is OFF (ZERO_AGENT_POLICY_SET=none)");
+    } finally { warn.mockRestore(); }
   });
 }

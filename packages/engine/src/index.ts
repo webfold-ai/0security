@@ -106,6 +106,8 @@ export { filterMcpServerConfigs, grantAllowsServer, grantAllowsTool, grantForSer
 export type { McpGrant } from "./agent/mcp-scope.js";
 export { DEFAULT_APPROVAL_TIMEOUT_SECONDS, parseAgentProfiles, parseAgentProfilesJson, resolveAgentProfile } from "./agent/agent-profile.js";
 export type { AgentProfile, AgentProfileLoadOptions, AgentProfileRow, AgentProfileSet } from "./agent/agent-profile.js";
+export { parseAgentProfilesCedar, renderAgentProfilesFile, grantsFromProfileSet, profileSetCounts, GENERATED_APPROVAL, GENERATED_PROFILE_DESCRIPTION, PROFILE_FILE_PATH, PROFILE_SET_PATH, PROFILE_SET_SOURCE } from "./agent/agent-profiles-cedar.js";
+export type { AgentProfileRenderOptions, AgentProfileSets } from "./agent/agent-profiles-cedar.js";
 export type { ExtensionRunPort } from "./agent/types.js";
 // Named bundles of ZERO_FEATURE_* vars — the documented way to enable the
 // full FP moat for an A/B run. See `config/feature-presets.ts`.

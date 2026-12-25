@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { homeStateDir } from "@0/engine/shared";
 import { McpHost, connectMcpServers, parseMcpConfig, sanitizedEnv, type McpServerConfig, type McpToolHost } from "@0/engine";
 import { filterMcpServerConfigs, scopeMcpHost, type McpGrant } from "@0/engine";
-import { parseAgentProfilesJson, resolveAgentProfile, type AgentProfileRow } from "@0/engine";
+import { parseAgentProfilesCedar, parseAgentProfilesJson, resolveAgentProfile, type AgentProfileRow, type AgentProfileSets } from "@0/engine";
 
 function findZeroverse(start: string): string | undefined {
   let directory = resolve(start);
@@ -24,13 +24,51 @@ export interface ConsoleAgentScope {
   readonly grants?: readonly McpGrant[];
   readonly agent: string;
   readonly profile?: string;
+  /** The Telos policy set the profile file was checked against at load (its path), or `off` when the check was turned off. */
+  readonly policySet?: string;
+}
+
+/** The `ZERO_AGENT_POLICY_SET` value that turns the policy-set check off: loud, logged, never a deployment setting. */
+export const POLICY_SET_OFF = "none";
+/** The pinned copy's path beside the profile file: the repository layout (`config/agent-profiles.v1.json`, `config/telos/agent_profiles.cedar`). */
+export const POLICY_SET_BESIDE = "telos/agent_profiles.cedar";
+
+/**
+ * The Telos policy set the profile file is checked against at load (the set is
+ * `webfold-ai/telos` `telos-policy/policies/cedar/agent_profiles.cedar`; this
+ * repository pins a byte-identical copy and renders the profile file from it).
+ * `ZERO_AGENT_POLICY_SET` names the copy; unset, the copy beside the profile
+ * file is used; the literal `none` turns the check off with one warning line.
+ * A set that cannot be read or parsed is a named error, never a silent trust of
+ * the file: the console does not start on a profile it cannot check.
+ */
+export function consolePolicySets(file: string, env: NodeJS.ProcessEnv = process.env): { sets: AgentProfileSets | undefined; source: string } {
+  const configured = env.ZERO_AGENT_POLICY_SET?.trim();
+  if (configured === POLICY_SET_OFF) {
+    console.warn(`[console] agent profiles: the Telos policy set check is OFF (ZERO_AGENT_POLICY_SET=${POLICY_SET_OFF}); the profile file is trusted as generated`);
+    return { sets: undefined, source: "off" };
+  }
+  const path = configured || join(dirname(file), POLICY_SET_BESIDE);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    throw new Error(`ZERO_AGENT_PROFILES is set but the Telos policy set at ${path} cannot be read (${error instanceof Error ? error.message : String(error)}); set ZERO_AGENT_POLICY_SET to the Cedar set's path, or to "${POLICY_SET_OFF}" to trust the profile file as generated`);
+  }
+  try {
+    return { sets: parseAgentProfilesCedar(text), source: path };
+  } catch (error) {
+    throw new Error(`the Telos policy set at ${path} does not parse: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /**
  * The MCP servers and tool grants for one agent. With `ZERO_AGENT_PROFILES` set,
  * exactly one profile must be named and the agent's row decides what it sees
- * (default deny: a missing row grants nothing). Without it, the legacy global
- * `ZERO_MCP` applies unchanged, which is the documented rollback.
+ * (default deny: a missing row grants nothing), and the file is checked against
+ * the Telos policy set at load (`consolePolicySets`): a row or a grant the set
+ * does not carry is refused. Without it, the legacy global `ZERO_MCP` applies
+ * unchanged, which is the documented rollback.
  */
 export function consoleAgentScope(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): ConsoleAgentScope {
   const configs = consoleMcpConfig(workspaceRoot, env);
@@ -39,9 +77,10 @@ export function consoleAgentScope(workspaceRoot: string, env: NodeJS.ProcessEnv 
   if (!file) return { configs, agent };
   const profile = env.ZERO_AGENT_PROFILE?.trim();
   if (!profile) throw new Error("ZERO_AGENT_PROFILES is set but ZERO_AGENT_PROFILE names no profile");
-  const set = parseAgentProfilesJson(readFileSync(file, "utf8"), { knownServers: configs.map(config => config.id) });
+  const policy = consolePolicySets(file, env);
+  const set = parseAgentProfilesJson(readFileSync(file, "utf8"), { knownServers: configs.map(config => config.id), policySets: policy.sets });
   const row = resolveAgentProfile(set, profile, agent);
-  return { configs: filterMcpServerConfigs(configs, row.grants), row, grants: row.grants, agent, profile };
+  return { configs: filterMcpServerConfigs(configs, row.grants), row, grants: row.grants, agent, profile, policySet: policy.source };
 }
 
 /**
@@ -104,7 +143,7 @@ export async function connectConsoleMcp(workspaceRoot: string, env: NodeJS.Proce
   if (env.ZERO_AGENT_PROFILES?.trim()) {
     const scope = consoleAgentScope(workspaceRoot, env);
     // One line, no credential: which profile and row the console runs under, and what it grants.
-    console.info(`[console] MCP profile "${scope.profile}" agent "${scope.agent}": ${scope.configs.length} server(s), ${scope.grants?.length ?? 0} grant(s)`);
+    console.info(`[console] MCP profile "${scope.profile}" agent "${scope.agent}": ${scope.configs.length} server(s), ${scope.grants?.length ?? 0} grant(s), checked against the Telos policy set (${scope.policySet ?? "none"})`);
     const host = await connectMcpServers(scope.configs);
     return host ? scopeMcpHost(host, scope.grants ?? [], `agent "${scope.agent}"`) : undefined;
   }

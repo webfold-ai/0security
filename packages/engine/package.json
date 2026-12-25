@@ -41,7 +41,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "clean": "rm -rf dist",
-    "sync-pricing": "tsx scripts/sync-pricing.ts"
+    "sync-pricing": "tsx scripts/sync-pricing.ts",
+    "profiles:render": "tsx scripts/render-agent-profiles.ts",
+    "profiles:check": "tsx scripts/render-agent-profiles.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.7.0",

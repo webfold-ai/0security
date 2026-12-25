@@ -10,6 +10,11 @@
  * and an approval policy of `deny`. Loading is strict: an unknown field, an
  * unknown group, an unknown MCP server or an unknown tool is refused with a
  * named error, so a typo can never widen a policy.
+ *
+ * Source of record: the committed file (`config/agent-profiles.v1.json`) is
+ * RENDERED from the Telos policy set (`agent-profiles-cedar.ts`) and is checked
+ * against it at load when `policySets` is passed - a row or a grant the set does
+ * not carry is refused here, before any agent runs.
  */
 
 import { z } from "zod";
@@ -86,6 +91,14 @@ export interface AgentProfileLoadOptions {
   readonly knownServers?: readonly string[];
   /** Advertised tools per server, when known: a grant naming another tool is refused. */
   readonly knownTools?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The policy of record (`agent-profiles-cedar.ts`): `agent -> {"server.tool"}`.
+   * With it set, every agent row must be exactly the set's row: a row the set
+   * does not carry, a grant the set does not carry, a set tool the row lacks, a
+   * server-wide grant (which cannot be checked) and a set profile with no row in
+   * the file are all refused with a named error.
+   */
+  readonly policySets?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 function issuePath(path: readonly PropertyKey[]): string {
@@ -107,6 +120,38 @@ function checkGrants(grants: readonly McpGrant[], where: string, options: AgentP
     for (const tool of grant.tools ?? []) {
       if (known && !known.includes(tool)) throw new Error(`${where}: MCP server "${grant.server}" does not advertise tool "${tool}"`);
     }
+  }
+}
+
+/** The row's grants as `{"server.tool"}`; a server-wide grant cannot be checked against a set. */
+function rowPolicyTools(where: string, grants: readonly McpGrant[]): Set<string> {
+  const tools = new Set<string>();
+  for (const grant of grants) {
+    if (grant.tools === undefined) throw new Error(`${where}: a server-wide grant on "${grant.server}" cannot be checked against the policy set`);
+    for (const tool of grant.tools) tools.add(`${grant.server}.${tool}`);
+  }
+  return tools;
+}
+
+function quoteList(items: readonly string[]): string {
+  return items.length ? items.map(item => `"${item}"`).join(", ") : "none";
+}
+
+/** Refuse any difference between the file's rows and the policy set, naming the difference. */
+function checkPolicySets(profileName: string, agents: ReadonlyMap<string, AgentProfileRow>, sets: ReadonlyMap<string, ReadonlySet<string>>): void {
+  const where = `profiles.${profileName}`;
+  for (const [agent, row] of agents) {
+    const set = sets.get(agent);
+    if (!set) throw new Error(`${where}.agents.${agent}: not carried by the policy set (known: ${[...sets.keys()].join(", ")})`);
+    const tools = rowPolicyTools(`${where}.agents.${agent}`, row.grants);
+    const grantedNotInSet = [...tools].filter(tool => !set.has(tool));
+    const inSetNotGranted = [...set].filter(tool => !tools.has(tool));
+    if (grantedNotInSet.length || inSetNotGranted.length) {
+      throw new Error(`${where}.agents.${agent}: differs from the policy set - granted but not in the set: ${quoteList(grantedNotInSet)}; in the set but not granted: ${quoteList(inSetNotGranted)}`);
+    }
+  }
+  for (const name of sets.keys()) {
+    if (!agents.has(name)) throw new Error(`${where}: the policy set carries agent "${name}" with no row in the file`);
   }
 }
 
@@ -152,6 +197,7 @@ export function parseAgentProfiles(value: unknown, options: AgentProfileLoadOpti
         },
       });
     }
+    if (options.policySets) checkPolicySets(profileName, agents, options.policySets);
     profiles.set(profileName, { name: profileName, version: profile.version, description: profile.description, agents });
   }
   return { profiles, groups };
