@@ -11,6 +11,7 @@ export const GROUPS = {
   static: [
     "pnpm check:architecture",
     "node --test scripts/check-architecture.test.mjs",
+    "pnpm profiles:check",
     "pnpm check:egress-inventory",
     "pnpm check:no-npm-publish",
     "pnpm check:enterprise-boundary",

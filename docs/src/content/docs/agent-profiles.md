@@ -3,11 +3,22 @@ title: Agent profiles
 description: One named, versioned row per agent for MCP grants and approval policy.
 ---
 
-An agent profile is the committed answer to "what may this agent use". It bundles the MCP servers and tools an agent is granted and its approval policy. An agent runs under exactly one profile, and a change is a reviewed diff of a JSON file - not an edit to a running host.
+An agent profile is the committed answer to "what may this agent use". It bundles the MCP servers and tools an agent is granted and its approval policy. An agent runs under exactly one profile, and a change is a reviewed diff - not an edit to a running host.
+
+## Where the file comes from
+
+`config/agent-profiles.v1.json` is **generated**, never edited by hand. The source of record is the Telos policy set `telos-policy/policies/cedar/agent_profiles.cedar` in `webfold-ai/telos`: one Cedar permit per agent row, the tool list as the policy's own text, default deny behind it. This repository pins a byte-identical copy at `config/telos/agent_profiles.cedar` (see `config/telos/README.md`) and renders the profile file from it:
+
+```sh
+pnpm profiles:check            # re-render and compare byte for byte; exit 1 when the file is stale
+pnpm profiles:render --write   # regenerate config/agent-profiles.v1.json from the pinned copy
+```
+
+The engine test suite runs the same comparison, and the console refuses at load a profile file that differs from the set (see **Loading**). To change a grant: edit the Cedar set in Telos, re-pin the copy, run `pnpm profiles:render --write`, and review both diffs together.
 
 ## The file
 
-`config/agent-profiles.v1.json` is the profile file for the console deployment. It has three parts:
+`config/agent-profiles.v1.json` is the profile file for the console deployment. It has three parts (the generated file uses direct `grants` on every row and no `groups`; the loader accepts both):
 
 ```json
 {
@@ -47,8 +58,9 @@ The console reads two variables:
 | `ZERO_AGENT_PROFILES` | Path to the profile file. When unset, the legacy global `ZERO_MCP` applies unchanged (the documented rollback). |
 | `ZERO_AGENT_PROFILE` | The one profile name the deployment runs. Required when a profile file is set. |
 | `ZERO_AGENT_NAME` | The agent row, default `console`. |
+| `ZERO_AGENT_POLICY_SET` | Path to the Telos policy set (the Cedar copy, `config/telos/agent_profiles.cedar`). Unset, the copy beside the profile file (`telos/agent_profiles.cedar`) is used; the literal `none` turns the check off with one warning line (tests only, never a deployment). |
 
-Loading is strict: an unknown field, group, MCP server or tool is refused with a named error, so a typo can never widen a policy. A server the agent has no grant for is never started, and the shared host is wrapped so its tools are invisible and its calls are refused.
+Loading is strict: an unknown field, group, MCP server or tool is refused with a named error, so a typo can never widen a policy. The file is also checked against the policy set at load: an agent row or a grant the set does not carry, a set tool the row lacks, a server-wide grant (which cannot be checked) and a set profile with no row are all refused, and a set that cannot be read or parsed is a named error - the console does not start on a profile it cannot check. A server the agent has no grant for is never started, and the shared host is wrapped so its tools are invisible and its calls are refused.
 
 ## Approval receipts
 

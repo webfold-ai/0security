@@ -51,7 +51,7 @@ function fixtureSession(input: ConsoleGatewaySessionFactoryInput): ConsoleSessio
 
 const gateways: ConsoleGateway[] = [];
 const homes: string[] = [];
-const ENV_KEYS = ["ZERO_AGENT_PROFILES", "ZERO_AGENT_PROFILE", "ZERO_AGENT_NAME", "ZERO_MCP"] as const;
+const ENV_KEYS = ["ZERO_AGENT_PROFILES", "ZERO_AGENT_PROFILE", "ZERO_AGENT_POLICY_SET", "ZERO_AGENT_NAME", "ZERO_MCP"] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
 function gateway(): ConsoleGateway {
@@ -77,6 +77,8 @@ describe("console agent profile on the host-console path", () => {
     } } } }));
     process.env.ZERO_AGENT_PROFILES = file;
     process.env.ZERO_AGENT_PROFILE = "console";
+    // The fixture row is not the Telos set's render; the load-time check is turned off for it, loudly.
+    process.env.ZERO_AGENT_POLICY_SET = "none";
     process.env.ZERO_AGENT_NAME = "console";
     process.env.ZERO_MCP = "[]";
     const instance = gateway();
